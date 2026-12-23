@@ -1,7 +1,7 @@
 From 6293637fe24e0d68093bb5ca450ac2c3fade1932 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 19:41:24 +0800
-Subject: [PATCH 11/11] test: verify codesign and privacy on extracted zip and
+Subject: [PATCH 11/12] test: verify codesign and privacy on extracted zip and
  mounted DMG payloads
 
 macOS FileProvider on the Desktop folder re-attaches com.apple.FinderInfo to the

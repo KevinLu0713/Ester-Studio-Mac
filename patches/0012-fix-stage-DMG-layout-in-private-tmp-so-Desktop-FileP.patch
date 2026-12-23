@@ -1,0 +1,64 @@
+From f1314aa8d7c2115636d9ac65861a850e47acb352 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 19:49:13 +0800
+Subject: [PATCH 12/12] fix: stage DMG layout in /private/tmp so Desktop
+ FileProvider cannot inject xattrs
+
+Root cause confirmed by inspecting mounted DMG contents: dmg-staging lived under
+.local/mac-build on the Desktop, where macOS FileProvider attached
+com.apple.fileprovider.fpfs#P and com.apple.FinderInfo to the .app root directory
+before hdiutil read it; hdiutil then sealed those disallowed xattrs into the DMG
+and codesign --verify failed with Disallowed xattr com.apple.FinderInfo.
+
+build-macos-app.mjs now stages the DMG folder from the already-verified zip
+extraction directly inside a fresh mkdtemp directory under /private/tmp (outside
+FileProvider management), and verifies the mounted DMG codesign and home-path
+privacy. Verified with identical commands: mounted DMG passes
+codesign --verify --deep --strict and home-path privacy scan; npm run test:mac
+passes 12/12.
+---
+ scripts/mac/build-macos-app.mjs | 21 +++++++++------------
+ 1 file changed, 9 insertions(+), 12 deletions(-)
+
+diff --git a/scripts/mac/build-macos-app.mjs b/scripts/mac/build-macos-app.mjs
+index ac8f18d..ccad547 100644
+--- a/scripts/mac/build-macos-app.mjs
++++ b/scripts/mac/build-macos-app.mjs
+@@ -169,10 +169,14 @@ async function main() {
+   fs.rmSync(signStaging, { recursive: true, force: true });
+ 
+   log('Building .dmg installer image with /Applications symlink and install notes');
+-  const dmgStage = path.join(macBuildDir, 'dmg-staging');
+-  fs.rmSync(dmgStage, { recursive: true, force: true });
+-  fs.mkdirSync(dmgStage, { recursive: true });
+-  run('ditto', [finalAppDir, path.join(dmgStage, 'Ester Studio.app')]);
++  const dmgStage = fs.mkdtempSync('/private/tmp/ester-dmg-stage-');
++  const zipVerifyDir = fs.mkdtempSync('/private/tmp/ester-zip-verify-');
++  run('ditto', ['-x', '-k', finalZipPath, zipVerifyDir]);
++  run('codesign', ['--verify', '--deep', '--strict', path.join(zipVerifyDir, 'Ester Studio.app')]);
++  assertNoLocalPathLeak(path.join(zipVerifyDir, 'Ester Studio.app', 'Contents', 'Resources'));
++  log('Zip-delivered .app passed codesign --verify and home-path scan');
++  run('ditto', [path.join(zipVerifyDir, 'Ester Studio.app'), path.join(dmgStage, 'Ester Studio.app')]);
++  fs.rmSync(zipVerifyDir, { recursive: true, force: true });
+   fs.symlinkSync('/Applications', path.join(dmgStage, 'Applications'));
+   fs.writeFileSync(path.join(dmgStage, '安装说明.txt'), `Ester Studio v2.2.7（macOS arm64）安装说明
+ ============================================================
+@@ -202,14 +206,7 @@ async function main() {
+   run('codesign', ['--force', '--sign', '-', finalDmgPath]);
+   fs.rmSync(dmgStage, { recursive: true, force: true });
+ 
+-  log('Verifying delivered artifacts: extract zip and mount DMG for codesign + privacy checks');
+-  const zipVerifyDir = fs.mkdtempSync('/private/tmp/ester-zip-verify-');
+-  run('ditto', ['-x', '-k', finalZipPath, zipVerifyDir]);
+-  run('codesign', ['--verify', '--deep', '--strict', path.join(zipVerifyDir, 'Ester Studio.app')]);
+-  assertNoLocalPathLeak(path.join(zipVerifyDir, 'Ester Studio.app', 'Contents', 'Resources'));
+-  fs.rmSync(zipVerifyDir, { recursive: true, force: true });
+-  log('Zip-delivered .app passed codesign --verify and home-path scan');
+-
++  log('Verifying mounted DMG payload for codesign and privacy');
+   const mountPoint = path.join(macBuildDir, 'dmg-verify-mount');
+   fs.rmSync(mountPoint, { recursive: true, force: true });
+   fs.mkdirSync(mountPoint, { recursive: true });
+-- 
+2.54.0 (Apple Git-157)
+

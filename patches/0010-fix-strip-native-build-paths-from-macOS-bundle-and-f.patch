@@ -1,7 +1,7 @@
 From cdc27f2a9ba698fb0601550e047a79d359a7a362 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 19:33:14 +0800
-Subject: [PATCH 10/11] fix: strip native build paths from macOS bundle and
+Subject: [PATCH 10/12] fix: strip native build paths from macOS bundle and
  fail build on local path leaks
 
 Privacy audit of the packaged .app found three local path leak sources that are

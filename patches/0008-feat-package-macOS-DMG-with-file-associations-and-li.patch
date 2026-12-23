@@ -1,7 +1,7 @@
 From f98f380c3dffded7240c9ffbbb89f70406adfc06 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 19:18:35 +0800
-Subject: [PATCH 08/11] feat: package macOS DMG with file associations and
+Subject: [PATCH 08/12] feat: package macOS DMG with file associations and
  license attribution notices
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
