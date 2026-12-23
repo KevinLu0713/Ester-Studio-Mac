@@ -1,7 +1,8 @@
 From e61ba07a27c02860ec8adeb6db05bff3182c443b Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 19:01:16 +0800
-Subject: [PATCH 6/9] feat: add reproducible macOS arm64 .app packaging script
+Subject: [PATCH 06/10] feat: add reproducible macOS arm64 .app packaging
+ script
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

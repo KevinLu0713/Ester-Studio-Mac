@@ -20,7 +20,7 @@
 环境要求：Apple Silicon Mac、Node.js 24（脚本会优先使用 `.local/macos-cache/node24` 中项目私有的 Node 24）、Python 下载缓存可用。
 
 ```bash
-# 运行 Mac 移植相关全部单元测试（node:test，10 个用例）
+# 运行 Mac 移植相关全部单元测试（node:test，12 个用例）
 npm run test:mac
 
 # 一键构建并产出签名验证过的 .app、.zip 与 .dmg 到 release/mac-arm64/

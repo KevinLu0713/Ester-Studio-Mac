@@ -1,7 +1,7 @@
 From 1cba58341e2eefa37589b29a647b267a5cee83b8 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 19:27:14 +0800
-Subject: [PATCH 9/9] fix: place macOS license notice in default settings
+Subject: [PATCH 09/10] fix: place macOS license notice in default settings
  footer and sanitize package
 
 Refinements after real window verification:

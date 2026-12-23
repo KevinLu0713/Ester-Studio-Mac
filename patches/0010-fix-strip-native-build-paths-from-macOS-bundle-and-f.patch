@@ -1,0 +1,253 @@
+From cdc27f2a9ba698fb0601550e047a79d359a7a362 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 19:33:14 +0800
+Subject: [PATCH 10/10] fix: strip native build paths from macOS bundle and
+ fail build on local path leaks
+
+Privacy audit of the packaged .app found three local path leak sources that are
+also non-runtime build artifacts:
+1. pip console-script wrappers in chemistry-python/bin/* (ase, f2py, fonttools,
+   etc.) have absolute build-time python shebang lines pointing into .local/.
+2. pip-generated __pycache__/*.pyc embed local source paths in co_filename.
+3. node-gyp build directories for ssh2 (sshcrypto) and cpu-features contain
+   Makefiles, .o/.d dependency files, .a archives and .node debug strings with
+   absolute /Users/<user>/... paths (and those native modules are optional).
+
+Changes:
+- scripts/mac/sanitize-bundle.mjs: sanitizeBundleResources() removes .pyc and
+  __pycache__, rewrites local python shebangs in chemistry-python/bin to
+  '#!/usr/bin/env python3', and deletes ONLY node-gyp build dirs identified by
+  config.gypi (preserving ordinary JS package build/ folders). ssh2 pure-JS
+  fallback was verified to construct a Client cleanly without those build dirs.
+- assertNoLocalPathLeak(resourcesDir, homedir): scans all bundled resource files
+  and throws LOCAL_PATH_LEAK if any file still contains the local home directory.
+- build-macos-app.mjs: invoke sanitizer + hard assertion after placing licenses/
+  and before signing, replacing the previous inline pyc-only cleanup.
+- test-sanitize-bundle.test.mjs: add 2 unit tests (sanitization behavior +
+  preserves JS build/index.js, and fail-closed leak detection). README test count
+  updated to 12. npm run test:mac: 12 passed, 0 failed; npx tsc --noEmit passes.
+---
+ README.md                                 |  2 +-
+ scripts/mac/build-macos-app.mjs           | 28 ++-----
+ scripts/mac/sanitize-bundle.mjs           | 89 +++++++++++++++++++++++
+ scripts/mac/test-sanitize-bundle.test.mjs | 52 +++++++++++++
+ 4 files changed, 147 insertions(+), 24 deletions(-)
+ create mode 100644 scripts/mac/sanitize-bundle.mjs
+ create mode 100644 scripts/mac/test-sanitize-bundle.test.mjs
+
+diff --git a/README.md b/README.md
+index 3ba0213..28f0e52 100644
+--- a/README.md
++++ b/README.md
+@@ -20,7 +20,7 @@
+ 环境要求：Apple Silicon Mac、Node.js 24（脚本会优先使用 `.local/macos-cache/node24` 中项目私有的 Node 24）、Python 下载缓存可用。
+ 
+ ```bash
+-# 运行 Mac 移植相关全部单元测试（node:test，10 个用例）
++# 运行 Mac 移植相关全部单元测试（node:test，12 个用例）
+ npm run test:mac
+ 
+ # 一键构建并产出签名验证过的 .app、.zip 与 .dmg 到 release/mac-arm64/
+diff --git a/scripts/mac/build-macos-app.mjs b/scripts/mac/build-macos-app.mjs
+index 36b3e6a..9cd3799 100644
+--- a/scripts/mac/build-macos-app.mjs
++++ b/scripts/mac/build-macos-app.mjs
+@@ -4,6 +4,7 @@ import path from 'node:path';
+ import { spawnSync } from 'node:child_process';
+ import { fileURLToPath } from 'node:url';
+ import { packager } from '@electron/packager';
++import { sanitizeBundleResources, assertNoLocalPathLeak } from './sanitize-bundle.mjs';
+ 
+ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+ const root = path.resolve(scriptDir, '..', '..');
+@@ -145,30 +146,11 @@ async function main() {
+   run('ditto', [pythonSource, bundledPython]);
+   run('ditto', [icnsPath, path.join(resourcesDir, 'electron.icns')]);
+   run('ditto', [path.join(root, 'LICENSE.txt'), path.join(resourcesDir, 'LICENSE.txt')]);
+-  const removedPyc = (dir => {
+-    let count = 0;
+-    const stack = [dir];
+-    while (stack.length) {
+-      const current = stack.pop();
+-      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+-        const full = path.join(current, entry.name);
+-        if (entry.isDirectory()) stack.push(full);
+-        else if (entry.isFile() && entry.name.endsWith('.pyc')) { fs.rmSync(full, { force: true }); count += 1; }
+-      }
+-    }
+-    const dirs = [];
+-    const dstack = [dir];
+-    while (dstack.length) {
+-      const current = dstack.pop();
+-      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+-        if (entry.isDirectory()) { dstack.push(path.join(current, entry.name)); if (entry.name === '__pycache__') dirs.push(path.join(current, entry.name)); }
+-      }
+-    }
+-    for (const d of dirs.sort((a, b) => b.length - a.length)) fs.rmSync(d, { recursive: true, force: true });
+-    return count;
+-  })(bundledPython);
+-  log(`Removed ${removedPyc} cached .pyc files from bundled Python to avoid local path leakage`);
++  const cleanStats = sanitizeBundleResources(resourcesDir);
++  log(`Sanitized resources (${JSON.stringify(cleanStats)})`);
+   run('ditto', [path.join(root, 'licenses'), path.join(resourcesDir, 'licenses')]);
++  assertNoLocalPathLeak(resourcesDir);
++  log('Verified bundled Resources contain zero local home-directory paths');
+   const xattrResult = spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundle], { cwd: root, stdio: 'ignore' });
+   if (xattrResult.status !== 0) log('Note: xattr quarantine cleanup returned non-zero; continuing');
+ 
+diff --git a/scripts/mac/sanitize-bundle.mjs b/scripts/mac/sanitize-bundle.mjs
+new file mode 100644
+index 0000000..caf6855
+--- /dev/null
++++ b/scripts/mac/sanitize-bundle.mjs
+@@ -0,0 +1,89 @@
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++
++export function sanitizeBundleResources(resourcesDir) {
++  const bundledPython = path.join(resourcesDir, 'chemistry-python');
++  const nmRoot = path.join(resourcesDir, 'app', 'node_modules');
++  let removedPyc = 0;
++  const pycacheDirs = [];
++  const stack = [bundledPython];
++  while (stack.length) {
++    const current = stack.pop();
++    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++      const full = path.join(current, entry.name);
++      if (entry.isDirectory()) stack.push(full);
++      else if (entry.isFile() && entry.name.endsWith('.pyc')) {
++        fs.rmSync(full, { force: true });
++        removedPyc += 1;
++      }
++    }
++  }
++  const dirWalk = [bundledPython];
++  while (dirWalk.length) {
++    const current = dirWalk.pop();
++    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++      if (entry.isDirectory()) {
++        const full = path.join(current, entry.name);
++        if (entry.name === '__pycache__') pycacheDirs.push(full);
++        else dirWalk.push(full);
++      }
++    }
++  }
++  for (const d of pycacheDirs) fs.rmSync(d, { recursive: true, force: true });
++
++  let rewrittenShebangs = 0;
++  const pythonBinDir = path.join(bundledPython, 'bin');
++  for (const name of fs.readdirSync(pythonBinDir)) {
++    const full = path.join(pythonBinDir, name);
++    const st = fs.lstatSync(full);
++    if (!st.isFile() || st.isSymbolicLink() || st.size > 1024 * 1024) continue;
++    const text = fs.readFileSync(full, 'utf8');
++    const firstLine = text.split('\n', 1)[0];
++    if (firstLine.startsWith('#!') && /python/i.test(firstLine) && firstLine.includes('/')) {
++      fs.writeFileSync(full, `#!/usr/bin/env python3\n${text.slice(firstLine.length + 1)}`, 'utf8');
++      rewrittenShebangs += 1;
++    }
++  }
++
++  const nodeBuildDirs = [];
++  if (fs.existsSync(nmRoot)) {
++    const walk = [nmRoot];
++    while (walk.length) {
++      const current = walk.pop();
++      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++        if (!entry.isDirectory()) continue;
++        const full = path.join(current, entry.name);
++        if (entry.name === 'build' && fs.existsSync(path.join(full, 'config.gypi'))) {
++          nodeBuildDirs.push(full);
++        } else {
++          walk.push(full);
++        }
++      }
++    }
++  }
++  for (const d of nodeBuildDirs) fs.rmSync(d, { recursive: true, force: true });
++
++  return { removedPyc, rewrittenShebangs, removedBuildDirs: nodeBuildDirs.length };
++}
++
++export function assertNoLocalPathLeak(resourcesDir, homedir = os.homedir()) {
++  const needles = [Buffer.from(homedir, 'utf8'), Buffer.from(os.homedir(), 'utf8')];
++  const leaks = [];
++  const stack = [resourcesDir];
++  while (stack.length) {
++    const current = stack.pop();
++    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++      const full = path.join(current, entry.name);
++      if (entry.isDirectory()) stack.push(full);
++      else if (entry.isFile() && !entry.isSymbolicLink()) {
++        const data = fs.readFileSync(full);
++        if (needles.some(n => data.includes(n))) leaks.push(path.relative(resourcesDir, full));
++      }
++    }
++  }
++  if (leaks.length) {
++    throw new Error(`LOCAL_PATH_LEAK: ${leaks.length} files contain the local home directory path: ${leaks.slice(0, 10).join(', ')}`);
++  }
++  return true;
++}
+diff --git a/scripts/mac/test-sanitize-bundle.test.mjs b/scripts/mac/test-sanitize-bundle.test.mjs
+new file mode 100644
+index 0000000..a5e0c2b
+--- /dev/null
++++ b/scripts/mac/test-sanitize-bundle.test.mjs
+@@ -0,0 +1,52 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { sanitizeBundleResources, assertNoLocalPathLeak } from './sanitize-bundle.mjs';
++
++function makeFixture() {
++  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ester-sanitize-test-'));
++  const bin = path.join(root, 'chemistry-python', 'bin');
++  fs.mkdirSync(bin, { recursive: true });
++  fs.writeFileSync(path.join(bin, 'ase'), `#!${path.join(os.homedir(), '.local/python3')}\nprint('hi')\n`);
++  const cache = path.join(root, 'chemistry-python', 'lib', '__pycache__');
++  fs.mkdirSync(cache, { recursive: true });
++  fs.writeFileSync(path.join(cache, 'engine.cpython-312.pyc'), 'bytecode');
++  fs.writeFileSync(path.join(root, 'chemistry-python', 'lib', 'engine.py'), 'print(1)\n');
++
++  const gypBuild = path.join(root, 'app', 'node_modules', 'ssh2', 'lib', 'protocol', 'crypto', 'build');
++  fs.mkdirSync(gypBuild, { recursive: true });
++  fs.writeFileSync(path.join(gypBuild, 'config.gypi'), '{"target_defaults":{}}');
++  fs.writeFileSync(path.join(gypBuild, 'a.o'), `debug ${os.homedir()}/src/binding.cc`);
++
++  const jsBuild = path.join(root, 'app', 'node_modules', 'some-js-lib', 'build');
++  fs.mkdirSync(jsBuild, { recursive: true });
++  fs.writeFileSync(path.join(jsBuild, 'index.js'), 'module.exports = 1;\n');
++  return root;
++}
++
++test('sanitizeBundleResources strips pyc, node-gyp build intermediates and hardcoded shebangs while keeping JS build dirs', () => {
++  const root = makeFixture();
++  try {
++    const stats = sanitizeBundleResources(root);
++    assert.equal(stats.removedPyc, 1);
++    assert.equal(stats.removedBuildDirs, 1);
++    assert.equal(stats.rewrittenShebangs, 1);
++    assert.equal(fs.readFileSync(path.join(root, 'chemistry-python', 'bin', 'ase'), 'utf8'), '#!/usr/bin/env python3\nprint(\'hi\')\n');
++    assert.equal(fs.existsSync(path.join(root, 'app', 'node_modules', 'some-js-lib', 'build', 'index.js')), true);
++    assert.equal(fs.existsSync(path.join(root, 'chemistry-python', 'lib', 'engine.py')), true);
++    assert.doesNotThrow(() => assertNoLocalPathLeak(root, os.homedir()));
++  } finally {
++    fs.rmSync(root, { recursive: true, force: true });
++  }
++});
++
++test('assertNoLocalPathLeak fails closed when home path remains in package resources', () => {
++  const root = makeFixture();
++  try {
++    assert.throws(() => assertNoLocalPathLeak(root, os.homedir()), /LOCAL_PATH_LEAK/);
++  } finally {
++    fs.rmSync(root, { recursive: true, force: true });
++  }
++});
+-- 
+2.54.0 (Apple Git-157)
+

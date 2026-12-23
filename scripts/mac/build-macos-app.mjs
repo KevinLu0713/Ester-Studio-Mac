@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { packager } from '@electron/packager';
+import { sanitizeBundleResources, assertNoLocalPathLeak } from './sanitize-bundle.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(scriptDir, '..', '..');
@@ -145,30 +146,11 @@ async function main() {
   run('ditto', [pythonSource, bundledPython]);
   run('ditto', [icnsPath, path.join(resourcesDir, 'electron.icns')]);
   run('ditto', [path.join(root, 'LICENSE.txt'), path.join(resourcesDir, 'LICENSE.txt')]);
-  const removedPyc = (dir => {
-    let count = 0;
-    const stack = [dir];
-    while (stack.length) {
-      const current = stack.pop();
-      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-        const full = path.join(current, entry.name);
-        if (entry.isDirectory()) stack.push(full);
-        else if (entry.isFile() && entry.name.endsWith('.pyc')) { fs.rmSync(full, { force: true }); count += 1; }
-      }
-    }
-    const dirs = [];
-    const dstack = [dir];
-    while (dstack.length) {
-      const current = dstack.pop();
-      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-        if (entry.isDirectory()) { dstack.push(path.join(current, entry.name)); if (entry.name === '__pycache__') dirs.push(path.join(current, entry.name)); }
-      }
-    }
-    for (const d of dirs.sort((a, b) => b.length - a.length)) fs.rmSync(d, { recursive: true, force: true });
-    return count;
-  })(bundledPython);
-  log(`Removed ${removedPyc} cached .pyc files from bundled Python to avoid local path leakage`);
+  const cleanStats = sanitizeBundleResources(resourcesDir);
+  log(`Sanitized resources (${JSON.stringify(cleanStats)})`);
   run('ditto', [path.join(root, 'licenses'), path.join(resourcesDir, 'licenses')]);
+  assertNoLocalPathLeak(resourcesDir);
+  log('Verified bundled Resources contain zero local home-directory paths');
   const xattrResult = spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundle], { cwd: root, stdio: 'ignore' });
   if (xattrResult.status !== 0) log('Note: xattr quarantine cleanup returned non-zero; continuing');
 

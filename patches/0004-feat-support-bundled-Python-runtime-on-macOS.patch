@@ -1,7 +1,7 @@
 From df1ffd0ce6fa39d171957d6b27757c4c967d6d69 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 18:39:29 +0800
-Subject: [PATCH 4/9] feat: support bundled Python runtime on macOS
+Subject: [PATCH 04/10] feat: support bundled Python runtime on macOS
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
