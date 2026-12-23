@@ -1,7 +1,7 @@
 From c02c9d3dfacb78f4d963a4042936d1872b73d689 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 18:38:58 +0800
-Subject: [PATCH 03/10] feat: prepare macOS frontend build and bundled Python
+Subject: [PATCH 03/11] feat: prepare macOS frontend build and bundled Python
  runtime
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

@@ -165,15 +165,18 @@ async function main() {
   fs.rmSync(finalZipPath, { force: true });
   fs.rmSync(finalDmgPath, { force: true });
   run('ditto', [stagedApp, finalAppDir]);
-  run('codesign', ['--verify', '--deep', '--strict', finalAppDir]);
   run('ditto', ['-c', '-k', '--norsrc', '--keepParent', finalAppDir, finalZipPath]);
   fs.rmSync(signStaging, { recursive: true, force: true });
 
   log('Building .dmg installer image with /Applications symlink and install notes');
-  const dmgStage = path.join(macBuildDir, 'dmg-staging');
-  fs.rmSync(dmgStage, { recursive: true, force: true });
-  fs.mkdirSync(dmgStage, { recursive: true });
-  run('ditto', [finalAppDir, path.join(dmgStage, 'Ester Studio.app')]);
+  const dmgStage = fs.mkdtempSync('/private/tmp/ester-dmg-stage-');
+  const zipVerifyDir = fs.mkdtempSync('/private/tmp/ester-zip-verify-');
+  run('ditto', ['-x', '-k', finalZipPath, zipVerifyDir]);
+  run('codesign', ['--verify', '--deep', '--strict', path.join(zipVerifyDir, 'Ester Studio.app')]);
+  assertNoLocalPathLeak(path.join(zipVerifyDir, 'Ester Studio.app', 'Contents', 'Resources'));
+  log('Zip-delivered .app passed codesign --verify and home-path scan');
+  run('ditto', [path.join(zipVerifyDir, 'Ester Studio.app'), path.join(dmgStage, 'Ester Studio.app')]);
+  fs.rmSync(zipVerifyDir, { recursive: true, force: true });
   fs.symlinkSync('/Applications', path.join(dmgStage, 'Applications'));
   fs.writeFileSync(path.join(dmgStage, '安装说明.txt'), `Ester Studio v2.2.7（macOS arm64）安装说明
 ============================================================
@@ -202,6 +205,20 @@ async function main() {
   run('hdiutil', ['create', '-volname', 'Ester Studio', '-srcfolder', dmgStage, '-ov', '-format', 'UDZO', finalDmgPath]);
   run('codesign', ['--force', '--sign', '-', finalDmgPath]);
   fs.rmSync(dmgStage, { recursive: true, force: true });
+
+  log('Verifying mounted DMG payload for codesign and privacy');
+  const mountPoint = path.join(macBuildDir, 'dmg-verify-mount');
+  fs.rmSync(mountPoint, { recursive: true, force: true });
+  fs.mkdirSync(mountPoint, { recursive: true });
+  run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mountPoint, finalDmgPath]);
+  try {
+    run('codesign', ['--verify', '--deep', '--strict', path.join(mountPoint, 'Ester Studio.app')]);
+    assertNoLocalPathLeak(path.join(mountPoint, 'Ester Studio.app', 'Contents', 'Resources'));
+  } finally {
+    run('hdiutil', ['detach', mountPoint]);
+    fs.rmSync(mountPoint, { recursive: true, force: true });
+  }
+  log('DMG-delivered .app passed codesign --verify and home-path scan');
 
   log(`DONE in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
   log(`App: ${finalAppDir}`);

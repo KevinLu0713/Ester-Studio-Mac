@@ -1,7 +1,7 @@
 From 4bc98c62e63a0e63172154c1d7e62dc7a2c38e56 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 18:19:19 +0800
-Subject: [PATCH 01/10] docs: add macOS packaging design specification
+Subject: [PATCH 01/11] docs: add macOS packaging design specification
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

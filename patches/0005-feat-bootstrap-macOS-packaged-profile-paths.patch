@@ -1,7 +1,7 @@
 From e3993abc93cf18b8f76d6d2990858188b5c98666 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 18:42:38 +0800
-Subject: [PATCH 05/10] feat: bootstrap macOS packaged profile paths
+Subject: [PATCH 05/11] feat: bootstrap macOS packaged profile paths
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

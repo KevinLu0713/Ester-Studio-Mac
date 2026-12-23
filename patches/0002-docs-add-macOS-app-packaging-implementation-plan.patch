@@ -1,7 +1,7 @@
 From 4d1ecd44e445215a221e29a353f226a0866b2668 Mon Sep 17 00:00:00 2001
 From: KevinLu0713 <815942356@qq.com>
 Date: Wed, 23 Dec 2026 18:20:01 +0800
-Subject: [PATCH 02/10] docs: add macOS app packaging implementation plan
+Subject: [PATCH 02/11] docs: add macOS app packaging implementation plan
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

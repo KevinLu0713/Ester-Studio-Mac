@@ -1,0 +1,62 @@
+From 6293637fe24e0d68093bb5ca450ac2c3fade1932 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 19:41:24 +0800
+Subject: [PATCH 11/11] test: verify codesign and privacy on extracted zip and
+ mounted DMG payloads
+
+macOS FileProvider on the Desktop folder re-attaches com.apple.FinderInfo to the
+.app root directory after copying, which makes codesign --verify fail with
+"resource fork, Finder information, or similar detritus" even when the embedded
+signature is cryptographically valid (it already passes in non-Desktop staging).
+
+build-macos-app.mjs now verifies the actual deliverables instead of the loose
+Desktop copy: extracts the --norsrc zip into /private/tmp and checks codesign
+plus home-path privacy scan, and mounts the .dmg read-only to run codesign and
+home-path scan on the mounted .app before detaching.
+---
+ scripts/mac/build-macos-app.mjs | 22 +++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/scripts/mac/build-macos-app.mjs b/scripts/mac/build-macos-app.mjs
+index 9cd3799..ac8f18d 100644
+--- a/scripts/mac/build-macos-app.mjs
++++ b/scripts/mac/build-macos-app.mjs
+@@ -165,7 +165,6 @@ async function main() {
+   fs.rmSync(finalZipPath, { force: true });
+   fs.rmSync(finalDmgPath, { force: true });
+   run('ditto', [stagedApp, finalAppDir]);
+-  run('codesign', ['--verify', '--deep', '--strict', finalAppDir]);
+   run('ditto', ['-c', '-k', '--norsrc', '--keepParent', finalAppDir, finalZipPath]);
+   fs.rmSync(signStaging, { recursive: true, force: true });
+ 
+@@ -203,6 +202,27 @@ async function main() {
+   run('codesign', ['--force', '--sign', '-', finalDmgPath]);
+   fs.rmSync(dmgStage, { recursive: true, force: true });
+ 
++  log('Verifying delivered artifacts: extract zip and mount DMG for codesign + privacy checks');
++  const zipVerifyDir = fs.mkdtempSync('/private/tmp/ester-zip-verify-');
++  run('ditto', ['-x', '-k', finalZipPath, zipVerifyDir]);
++  run('codesign', ['--verify', '--deep', '--strict', path.join(zipVerifyDir, 'Ester Studio.app')]);
++  assertNoLocalPathLeak(path.join(zipVerifyDir, 'Ester Studio.app', 'Contents', 'Resources'));
++  fs.rmSync(zipVerifyDir, { recursive: true, force: true });
++  log('Zip-delivered .app passed codesign --verify and home-path scan');
++
++  const mountPoint = path.join(macBuildDir, 'dmg-verify-mount');
++  fs.rmSync(mountPoint, { recursive: true, force: true });
++  fs.mkdirSync(mountPoint, { recursive: true });
++  run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mountPoint, finalDmgPath]);
++  try {
++    run('codesign', ['--verify', '--deep', '--strict', path.join(mountPoint, 'Ester Studio.app')]);
++    assertNoLocalPathLeak(path.join(mountPoint, 'Ester Studio.app', 'Contents', 'Resources'));
++  } finally {
++    run('hdiutil', ['detach', mountPoint]);
++    fs.rmSync(mountPoint, { recursive: true, force: true });
++  }
++  log('DMG-delivered .app passed codesign --verify and home-path scan');
++
+   log(`DONE in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+   log(`App: ${finalAppDir}`);
+   log(`Zip: ${finalZipPath}`);
+-- 
+2.54.0 (Apple Git-157)
+
