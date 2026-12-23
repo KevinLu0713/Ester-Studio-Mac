@@ -1,0 +1,2455 @@
+diff --git a/.gitignore b/.gitignore
+index cd4d2a9..62fb999 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -12,3 +12,5 @@ __pycache__/
+ *.log
+ .env
+ .env.local
++.local/
++.cache/
+diff --git a/README.md b/README.md
+index 7241336..3ba0213 100644
+--- a/README.md
++++ b/README.md
+@@ -1,26 +1,49 @@
+-# Ester Studio (ES) source snapshot
++# Ester Studio
+ 
+-Ester Studio (ES), formerly SY-Studio/SciYue, uses `.es` project indexes for
+-opening and saving projects. This snapshot contains the product and build
+-source. Its `source-export-manifest.json`
+-binds the actual source commit and exact exported files, including explicitly
+-documented build-only transformations. It contains no development history,
+-private scientific test corpus, developer state or internal acceptance receipts.
++本分支提供基于官方 **Ester Studio v2.2.7** 源码构建的 **macOS（Apple Silicon / arm64）社区移植版本**，界面主名称与官方保持一致（`Ester Studio`）。
+ 
+-Read [BUILDING.md](BUILDING.md) for the complete local build route. Project terms
+-are in the root `LICENSE.txt`; exact third-party notices, source and build
+-materials are indexed in `licenses/`. The acquisition contract is build material,
+-not permission to redistribute a third-party component. A successful local build
+-does not establish scientific validation, a tested Windows support matrix or
+-approval for publication. Gaussian, ORCA, Multiwfn and g-xTB are external
+-user-selected programs. Download g-xTB from its official
+-[release page](https://github.com/grimme-lab/g-xtb/releases), retain the DLLs
+-from the same archive, and select its `bin/xtb.exe` in Settings. Only actions
+-that require an unconfigured external program are unavailable. Existing results
+-remain readable without that program. The source and portable attachments do
+-not distribute the g-xTB executable or its exclusive runtime.
++> **许可证声明（依据 `LICENSE.txt` 第七条）**
++> - **版本性质**：非官方修改版（Unofficial Modified Version）。本版本由社区独立修改与打包，**未获得原始作者审核、科学验证、支持或商业认可**。
++> - **修改者与标识**：GitHub 用户 [`KevinLu0713`](https://github.com/KevinLu0713)，修改构建标识 `2.2.7-kmac.1`（基线官方版本 `v2.2.7`）。
++> - **对应源码与构建说明**：<https://github.com/KevinLu0713/Ester-Studio-Mac>
++> - **原作者与官方项目**：Ester Studio 由 **Zixuan Zhang** 开发并持有版权（官方仓库 <https://github.com/Ahey1/Ester-Studio>，许可联系邮箱 `ddwz@sciyue.cn`；官方 v2.2.7 发布页 <https://github.com/Ahey1/Ester-Studio/releases/tag/v2.2.7>）。
+ 
+-Current PES source/build/re-link materials are indexed by
+-`third-party/pes-corresponding-source-index.json`. The root application license
+-does not replace third-party library rights or the modification/debugging
+-exceptions described in `licenses/THIRD_PARTY_RUNTIME_TERMS.md`.
++## 本移植版做什么
++
++- **内嵌自包含 Python 3.12.16（arm64）运行时**：包含 `rdkit`、`numpy`、`scipy`、`ase`、`spglib` 及锁定依赖，不依赖本机 Conda 或系统 Python。
++- **本地建模与可视化**：界面、2D/3D 建模、RDKit 成键识别与三维结构生成、基础晶体建模、结果文件导入与格点可视化。
++- **SSH / SSH + Slurm 远程 Linux 计算**：已修正原代码将本机私钥路径限制为 Windows 盘符的问题，支持填写 `/Users/.../.ssh/id_ed25519` 形式的 Mac 私钥；非 Windows 系统下仅显示 `SSH服务器` 与 `SSH + Slurm` 环境类型。
++- **macOS 原生分发格式**：提供 `.app`、含拖放 `/Applications` 引导的 `.dmg` 镜像以及 `.zip`，声明 `.es` / `.sy` 工程文件关联（UTI），使用 ad-hoc Inside-Out 签名并保留 Electron 所需的 JIT 权限。
++
++## 构建与测试
++
++环境要求：Apple Silicon Mac、Node.js 24（脚本会优先使用 `.local/macos-cache/node24` 中项目私有的 Node 24）、Python 下载缓存可用。
++
++```bash
++# 运行 Mac 移植相关全部单元测试（node:test，10 个用例）
++npm run test:mac
++
++# 一键构建并产出签名验证过的 .app、.zip 与 .dmg 到 release/mac-arm64/
++npm run build:mac
++```
++
++内嵌 Python 运行时由 `scripts/mac/prepare-python-runtime.mjs` 下载（官方 GitHub Release 资产，SHA-256 固定校验）并按 `scripts/mac/python-requirements-macos-arm64.txt` 精确安装，下载缓存位于 `.local/macos-cache/`（不提交 Git）。
++
++## 当前边界（未适配项）
++
++- 官方 `win32-x64` 平台锁保护的本地 PES / 神经网络势（PyTorch/模型运行时）、官方便携 `xTB` Windows 二进制锁、MolVec OCR Windows Python 模型环境未在本版中适配。
++- MCP 主进程桥在 macOS 下未做专门适配（Windows 命名管道/DPAPI 路径不会阻断主程序启动，仅对应面板功能不可用）；`node-pty` 原生模块未针对 Electron 44 重编译。
++- 远程 SSH 计算使用现有 `ssh2` 通道和远端 Linux POSIX 执行脚本；首次使用请在你的真实服务器上做一个小作业验证。
++
++## 致谢与他人贡献声明（重要）
++
++1. **原始作者 Zixuan Zhang**：Ester Studio 的原作者与著作权人，提供完整产品设计、科学计算逻辑与源码快照。使用本软件发表研究论文时，必须按 `LICENSE.txt` 第八条在论文正文及参考文献中引用 **Ester Studio**（Zixuan Zhang），并同时引用实际使用的量化程序、模型与第三方方法。
++2. **社区移植贡献者 `mcardZH` 与 Lactone Studio**：本项目在对比与“取长补短”过程中，参考了社区成员 `mcardZH` 开发的跨平台非官方移植版 **[Lactone Studio](https://github.com/mcardZH/Lactone-Studio)**（及其 `docs/MACOS_PORTING_ROADMAP.md`、平台路径/环境选项适配思路、`.dmg` 布局与文件关联方案，以及规范的 README 许可声明结构）。凡借鉴其思路或代码片段的位置均已注明来源，本版本与其独立维护。详细差异对照与逐项借鉴出处见 **[docs/macos/COMPARISON-AND-CREDITS.md](docs/macos/COMPARISON-AND-CREDITS.md)**。
++3. **第三方开源组件**：Python 运行时（`python-build-standalone`）、RDKit、ASE、SciPy、NumPy、Spglib、Electron 及其他 npm 组件均保留各自许可证与版权信息；包内声明位于 `licenses/` 及 Python `site-packages` 各 `.dist-info` 目录。
++
++## 相关文档
++
++- 详细对比与贡献声明：[docs/macos/COMPARISON-AND-CREDITS.md](docs/macos/COMPARISON-AND-CREDITS.md)
++- 官方构建文档与第三方源码说明：[BUILDING.md](BUILDING.md)、[THIRD-PARTY-SOURCES.md](THIRD-PARTY-SOURCES.md)
++- 原始源码导出快照说明：[docs/macos/UPSTREAM-SNAPSHOT-README.md](docs/macos/UPSTREAM-SNAPSHOT-README.md)（与官方 [portal/README.md](portal/README.md) 介绍页配套）
++- 许可全文：[LICENSE.txt](LICENSE.txt)
+diff --git a/desktop/main.cjs b/desktop/main.cjs
+index 45a8d37..9962a3b 100644
+--- a/desktop/main.cjs
++++ b/desktop/main.cjs
+@@ -109,6 +109,7 @@ const appBuildRevision = appMetadata.sciyueBuildRevision ?? '';
+ assert(appBuildRevision === '' || /^r(?:[2-9]|[1-9]\d+)$/.test(appBuildRevision), 'Invalid portable package revision');
+ const development = !app.isPackaged && process.env.SCIYUE_DESKTOP_DEV === '1';
+ const isolatedIO = !app.isPackaged && process.env.SCIYUE_TEST_ISOLATED_IO === '1';
++const darwinPackaged = app.isPackaged && process.platform === 'darwin';
+ const testWindowMode = resolveTestWindowMode({ isolatedIO, env: process.env });
+ const headless = testWindowMode !== 'normal';
+ const dialog = testWindowDialogs(nativeDialog, testWindowMode);
+@@ -121,6 +122,10 @@ if (isolatedIO) {
+   fsSync.mkdirSync(isolatedRoot, { recursive: true });
+   assert(within(fsSync.realpathSync(appPath), fsSync.realpathSync(isolatedRoot)), 'Isolated I/O directory cannot escape via a link');
+   portableProfile = createPortableProfile({ app, executable: process.execPath, root: isolatedRoot, version: appVersion, revision: appBuildRevision });
++} else if (darwinPackaged) {
++  const profile = prepareVersionProfile(fsSync, app.getPath('appData'), appVersion + (appBuildRevision ? '-' + appBuildRevision : ''));
++  app.setPath('userData', profile);
++  app.setPath('sessionData', profile);
+ } else if (app.isPackaged) {
+   try {
+     const settings = { executable: process.execPath, version: appVersion, revision: appBuildRevision };
+@@ -137,7 +142,7 @@ if (isolatedIO) {
+ // Another launch uses this version's host, never a second canonical writer.
+ // A retained hidden workbench is restored before creating a fresh window.
+ const installedLayout = portableProfile?.layout?.layoutVersion === 3 ? portableProfile.layout : null;
+-const programRoot = installedLayout?.slotRoot ?? portableProfile?.layout?.distributionRoot ?? appPath;
++const programRoot = darwinPackaged ? process.resourcesPath : installedLayout?.slotRoot ?? portableProfile?.layout?.distributionRoot ?? appPath;
+ const ownsProfile = app.requestSingleInstanceLock();
+ const portableRoot = portableProfile?.layout?.distributionRoot;
+ let updateQaRoot;
+@@ -923,7 +928,7 @@ async function portableSaveSelection(owner, kind) {
+   const window = ownerWindow(owner);
+   if (isolatedIO) { const config = await readTestDialogConfig(); if (!config.savePath) return null; return { path: await testPath(config.savePath, false), overwriteConfirmed: config.confirmOverwrite === true }; }
+   const title = kind === 'diagnostics' ? '导出脱敏诊断' : '导出偏好';
+-  const result = await dialog.showSaveDialog(window, { title, defaultPath: path.join(portableProfile.root, kind === 'diagnostics' ? 'Ester-Studio-diagnostics.json' : 'Ester-Studio-preferences.json'), filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['showOverwriteConfirmation'] });
++  const result = await dialog.showSaveDialog(window, { title, defaultPath: path.join(portableProfile?.root ?? app.getPath('userData'), kind === 'diagnostics' ? 'Ester-Studio-diagnostics.json' : 'Ester-Studio-preferences.json'), filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['showOverwriteConfirmation'] });
+   ownerWindow(owner); return result.canceled || !result.filePath ? null : { path: result.filePath, overwriteConfirmed: true };
+ }
+ async function portableImportSelection(owner) {
+@@ -1671,7 +1676,8 @@ handle('info', async () => {
+   let nativeChemistry = false;
+   try { resolveNativeRuntime(); nativeChemistry = true; } catch { /* Capability is unavailable, never silently substitute a runtime. */ }
+   return { version: appDisplayVersion, machineVersion:appVersion, releaseChannel:appMetadata.releaseChannel, platform: process.platform, nativeChemistry,
+-    periodicGfn2BondOrders:false, periodicBondPerception:'empirical', ...cpuResources };
++    periodicGfn2BondOrders:false, periodicBondPerception:'empirical', ...cpuResources,
++    ...(darwinPackaged ? { editionLabel: `Ester Studio v${appDisplayVersion}（社区 macOS arm64 移植） · 非官方修改版（Unofficial Modified Version） · 修改者 GitHub @KevinLu0713 (https://github.com/KevinLu0713) · 对应源码 https://github.com/KevinLu0713/Ester-Studio-Mac` } : {}) };
+ });
+ handle('workspace-window-geometry', window => {
+   const { x, y, width, height } = window.getContentBounds();
+diff --git a/desktop/runtime.cjs b/desktop/runtime.cjs
+index 8e72a28..60af960 100644
+--- a/desktop/runtime.cjs
++++ b/desktop/runtime.cjs
+@@ -4,7 +4,25 @@ const path = require('node:path');
+ const { developmentNative } = require('./current-runtime.cjs');
+ const { pythonEnvironment, resolvePesRuntime } = require('./pes-runtime.cjs');
+ const { isolatedPythonArgs } = require('./python-spawn.cjs');
++function darwinPackagedChemistryRuntime({ resourcesPath, appPath }) {
++  const pythonRoot = path.join(resourcesPath, 'chemistry-python', 'bin');
++  const executable = ['python3', 'python3.12'].map(name => path.join(pythonRoot, name)).find(candidate => {
++    try { return fs.statSync(candidate).isFile() && (fs.accessSync(candidate, fs.constants.X_OK), true); }
++    catch { return false; }
++  });
++  const engine = path.join(appPath, 'desktop', 'chemistry', 'engine.py');
++  if (!executable || !fs.existsSync(engine)) {
++    const missing = !executable ? path.join(pythonRoot, 'python3') : engine;
++    const error = new Error(`MAC_PYTHON_RUNTIME_MISSING: 内置 Python 运行环境不完整：${missing}`);
++    error.code = 'MAC_PYTHON_RUNTIME_MISSING';
++    throw error;
++  }
++  const env = { ...process.env, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1' };
++  delete env.PYTHONPATH;
++  return { executable, args: ['-B', '-X', 'utf8', engine], cwd: path.dirname(engine), bundled: true, env };
++}
+ function chemistryRuntime({ packaged, resourcesPath, appPath, isolatedIO = false, scratchPath, environment = process.env }) {
++  if (packaged && process.platform === 'darwin') return darwinPackagedChemistryRuntime({ resourcesPath, appPath });
+   const sharedResources = !packaged && isolatedIO ? environment.ES_L2_SHARED_RESOURCES : undefined;
+   if (sharedResources !== undefined) {
+     if (!path.isAbsolute(sharedResources) || !path.isAbsolute(scratchPath ?? '')) {
+@@ -36,6 +54,10 @@ function chemistryRuntime({ packaged, resourcesPath, appPath, isolatedIO = false
+   } catch (error) { throw new Error('DEV_RUNTIME_MISSING: 当前项目锁定的 Python/科学依赖未准备或身份已变化；不回退系统环境。' + error.message); }
+ }
+ function surfaceRuntime(location, bundledSource) {
++  if (location.packaged && process.platform === 'darwin') {
++    const runtime = chemistryRuntime(location);
++    return { ...runtime, args: [...runtime.args, '--surface'] };
++  }
+   if (!location.packaged || !bundledSource) {
+     const runtime = chemistryRuntime(location);
+     return { ...runtime, args: [...runtime.args, '--surface'] };
+diff --git a/desktop/task-system/environments.cjs b/desktop/task-system/environments.cjs
+index 6a353c0..bec7c7c 100644
+--- a/desktop/task-system/environments.cjs
++++ b/desktop/task-system/environments.cjs
+@@ -78,7 +78,7 @@ function sanitizeEnvironment(input, { allowDraft = false } = {}) {
+ 	if (
+ 		value.connectionKind === "ssh" &&
+ 		value.authentication === "private-key" &&
+-		!path.win32.isAbsolute(value.privateKeyPath || "")
++		!(process.platform === "win32" ? path.win32 : path.posix).isAbsolute(value.privateKeyPath || "")
+ 	)
+ 		throw fail("PRIVATE_KEY_LOCAL_PATH_REQUIRED");
+ 	if (
+diff --git a/desktop/task-system/reading-runtime.cjs b/desktop/task-system/reading-runtime.cjs
+index e9d80ee..3605135 100644
+--- a/desktop/task-system/reading-runtime.cjs
++++ b/desktop/task-system/reading-runtime.cjs
+@@ -1,5 +1,5 @@
+ // Generated by prepare-task-system.mjs; single source authority.
+-// Sources: [{"path":"src/core/advanced.ts","sha256":"6a211fe909c7359db772a0ba165b17c1521c3cab40820a7b3ba45c0ab38ab937"},{"path":"src/core/author-evaluations.ts","sha256":"1908afd21268c1a509467c18886c18b8f0682c958c5756cd4e0aa12414cf2655"},{"path":"src/core/catalog.ts","sha256":"7ca0e1c58e007448a4b088e8db2943b51e3f81f0ae53aee839ed77c3d7c1abb8"},{"path":"src/core/chemistry-text.ts","sha256":"4426a9d0b64fb951ed97307e4f520833aaced28eb5d976e6d4b620e4f08043bf"},{"path":"src/core/deep-equal.ts","sha256":"510273e890dfaa16a38596c4fa0a2a4b82c2b79c6bc0375b1c77f01ff3dcc33c"},{"path":"src/core/elements.ts","sha256":"c6d1b7f1fd535bc9a65061bc58857339e041bbdaf4a802461cf1863e101a7d16"},{"path":"src/core/fchk-reader.ts","sha256":"a389e39b16db879b7f09b359f3944999d2775cd19df1b57b62f104448e7307bc"},{"path":"src/core/fchk-records.ts","sha256":"1b84f66188aa6df5094b7166557c04b098ccc295f0a28b3a838150ab404ed599"},{"path":"src/core/gaussian-integral.ts","sha256":"cae9bb61b55cfa6fdffb67f300345d3b39c414a3e0748cb110e9aab740579f07"},{"path":"src/core/gaussian-reader.ts","sha256":"8aa7d8027a579837b4174c050bfe18787df5fff62763c74f55fb5a750e026b55"},{"path":"src/core/gaussian-source.ts","sha256":"062c305ae6cf4fc768a4f9bf3bbbaa1dcb7579214b31686442772609494f6426"},{"path":"src/core/gaussian-vibronic/jobs.ts","sha256":"6b1512e714a052ae3da1af8bb2781902acf80eb24c9cf461173127c8b2cf681b"},{"path":"src/core/gaussian-vibronic/sha256-stream.ts","sha256":"90bd68a8b2c5cb505301aa8b673edd304f6bc2cce9f6315ca5486292d60dc856"},{"path":"src/core/gaussian-vibronic/source.ts","sha256":"0a8f01f0a5c936ad3caadb0251622b81146ded498be2b7099b865be7a1ab9b76"},{"path":"src/core/orca-readers.ts","sha256":"660e9725e4c0d0c4f11409423cd72aaa7a235ab63d7f36985ef07e81032037bc"},{"path":"src/core/orca/assets.ts","sha256":"c1d0f080cead1040b5552516547c225341d3ed774e285fcefd0d3cdeca2435a6"},{"path":"src/core/orca/catalog.ts","sha256":"b5d5914cd878474cb12758d2030ed3053817c92c9b021eb6a88d09fa89582978"},{"path":"src/core/orca/input-source.ts","sha256":"2d801bc70814f6355daf8d5095c24ec367b8ee66c078ca0ec5bd1dd825c2a62c"},{"path":"src/core/orca/output-centers.ts","sha256":"6b342a6123690ede01f4b71d95207b151ef17220375f52cee77e37e347510fcf"},{"path":"src/core/parsers.ts","sha256":"2473dfd77a830fb6ddec697c2c94832da391abec8b978773a255bc232aefc5be"},{"path":"src/core/periodic-parsers.ts","sha256":"91d844278eafe08ee305820300aa99c062baa310f1c44148285dd95636d0e36e"},{"path":"src/core/periodic.ts","sha256":"8797010a4073c76178fdc8ccb3663a635f75d5919fd11a21874f74080e5847d7"},{"path":"src/core/solvents/index.ts","sha256":"79e6084978775976bd4dd980458a38c50d67af70da2d1121b8083e6c2f4c498c"},{"path":"src/core/solvents/policy.ts","sha256":"57a099e43f8f64b0b6fc07e331922589a5d88cd845dfbe8941f07e24eeff5a4b"},{"path":"src/core/tasks.ts","sha256":"23d47c19674abb111e3a31fc24b87d9e0ce7843f950a3246e485f1eb2f03b9b0"},{"path":"src/core/xyz-electronic-state.ts","sha256":"c841eebea34cf4aac56a7fe7f7cd72c89767c794b3529fb8e6ef9dd9fcf81414"},{"path":"src/data/cif-space-groups.json","sha256":"ce4da2164f5fe25a1bfbc9876161a0e91b475cbc4803e7431fb12fded9961e33"},{"path":"src/data/solvents-library.json","sha256":"b8c23f1afdb479d34d4fc8ac1409b780d34f5022266f89f0c1a8158e6d204d8b"},{"path":"src/modeling/view-superposition.ts","sha256":"5d2aca791c5f94bd57fbf706ce22671a0d2176717321f31c17b481583f1c4f97"},{"path":"src/results/auxiliary-source-lines.ts","sha256":"c912fae59841b29cc33ee7a22f5c2b93294d880a0a000bc192e6a3e3df119154"},{"path":"src/results/byte-text-lines.ts","sha256":"0d30efa7cd191ce08495dfde3032fe0905500942e663c42696a4330bfb60c051"},{"path":"src/results/contracts.ts","sha256":"538a5ee3c74840028fc1bbefce54c6fbd47f3146dda9ad32993fbd80511064ed"},{"path":"src/results/cube-reader.ts","sha256":"88e437c4fd053ba606460ed5416b1c96d0ae8bc8cb3f5e87576163f49d9be1db"},{"path":"src/results/fchk-scientific-reader.ts","sha256":"47ff2ba3e4d7d55261743691631259ee2b968dd3e502ce2d558e538b16d930af"},{"path":"src/results/fchk-wavefunction-capability.ts","sha256":"d8b5351844b179c923c908cd625ac3665457ccecad78c482ac582fe3e65fbf5b"},{"path":"src/results/gaussian-output-archive.ts","sha256":"0a4c718d7a24888a5d0f9c1120614b0f15446567e0a1b541385522ada83919b0"},{"path":"src/results/gaussian-scientific-parser.ts","sha256":"887adf8280474f3d575a5ccc3e7d3cf5f1a3093f65eb9290432936c735ded9cc"},{"path":"src/results/hess-companion.ts","sha256":"06783055a47f499ca838b872f327708f64e70e5dd6b78f13906b5e79cf48e0b0"},{"path":"src/results/hess-scientific-reader.ts","sha256":"03ad840a3c7d7254d2f12890ba612ddfb330063781201e1f60b4f5e7f3c705c1"},{"path":"src/results/md-aux-reader.ts","sha256":"39a9a833c2afdb81215374b1096017e817ed8d9c9bbb29aa1a8261179c8325f4"},{"path":"src/results/molden-structure-reader.ts","sha256":"25071672c1c5078912615e6054ab9e653e9b2dfb8410c1c2a8c6162423783c14"},{"path":"src/results/neb-auxiliary-reader.ts","sha256":"cd6f82643154588e7f4894f61978f86360b0eb86d8da9c7a214963fab1b8077d"},{"path":"src/results/optimization-reader.ts","sha256":"138f41085bba6757d7c86b2aa90eb06d02f299bc406b9a41637787e32b467a30"},{"path":"src/results/orca-scientific-parser.ts","sha256":"c0258e51ee7cca3df0d9d23aee18eb58e5dd7ba782867cd57708b73dbabf6ab5"},{"path":"src/results/output-lines.ts","sha256":"c26eb7b4b05d7625231e9e6757cd87203b7af1361f04eeb4d8f6311e84c37ec2"},{"path":"src/results/output-sections.ts","sha256":"481970e80f13ed079b11533747253f1f3773d4b9774d48d985fe7baacc2a8217"},{"path":"src/results/packed-trajectory-source.ts","sha256":"f37a95f554b861ebfb7e29bbd77699bb2b915d014bc6403638ae49190aa01129"},{"path":"src/results/prepared-frame-record.ts","sha256":"a75241d1bc37e6b5de0deaec09a9b0391205a54e196474d61212e799813f56eb"},{"path":"src/results/prepared-trajectory.ts","sha256":"22cf1a28b05c1798a1a64e132ad7cce3bda9d2c95871141e89dd2b9647adf2b9"},{"path":"src/results/scientific-contracts.ts","sha256":"8cb2fb3fad200b4fef96c799a10d34b32e6f62b1390c81fe6c17c617745d95f2"},{"path":"src/results/scientific-reader.ts","sha256":"91823c46a7014534714a517ccf2a6e41c755fbcf0f1426b7502d0a1690097d19"},{"path":"src/results/scientific-snapshot.ts","sha256":"affd38b5dd082b61437abbe84ee37d7b8b7d8be228c4d929326335fc990f086c"},{"path":"src/results/scientific-structure-metadata.ts","sha256":"1404fcf6156756a94686c44f3cb2071ac8c40ca5546d502f96e70266eb39e2d9"},{"path":"src/results/source-range.ts","sha256":"d7e2a384035a16b35677c2003df5171d1ee6bfe6d2ddf33e0015500b43586ec6"},{"path":"src/results/source-recognition.ts","sha256":"839a9fb257cd36c8f5cbc1542dadac4ffa3a1cf8834f27c8783b4e2ed16c9c1f"},{"path":"src/results/trajectory-operations.ts","sha256":"cc0d783cc591f163403cb943effbb3f054b1676919d1182e4c7638be1531bbb9"},{"path":"src/results/trajectory-page-assets.ts","sha256":"f66719f47e6b030e6a306dc95ed12c8311b85a78648b96f28b1a3c624fc37769"},{"path":"src/results/trajectory-stages.ts","sha256":"d6ee58dfab8bd9138474c064ec86ab65446bf34de7398028e6e5016445e3c231"},{"path":"src/results/trajectory-text-reader.ts","sha256":"174d59e19f5801efe4ae40afd7c0ef72305ce02da3edfdba7aeba78b46c7c635"},{"path":"src/results/xyz-reader.ts","sha256":"3ac898585979e6a63e14139a1b48a7127ceb71428ca7920b6d469e04f1a2993d"},{"path":"src/task-system/integration/input-structure.ts","sha256":"5c99e708cb1baad60b45605803c22de8e53434be961692a6c82544c914f756ee"},{"path":"src/task-system/reading/aux-classifier.ts","sha256":"d124d48552fc38279abe927a1aca52e0a0443acdb700c2c71009adb66d02b46f"},{"path":"src/task-system/reading/implementation-version.ts","sha256":"9c1a6e5d599822122b93b7c77d52730e13cb6a7b43c42e1592426706ab54147a"},{"path":"src/task-system/reading/incremental-scientific-reader.ts","sha256":"d710f74418d82c74fca26feeb02c9382e78307f121fa72aacf748444c140c723"},{"path":"src/task-system/reading/index.ts","sha256":"327d3cf31e1f84423956a73bd234f901ddd05d2219f62ca2f6ad428a029d128d"},{"path":"src/task-system/reading/monitor-results.ts","sha256":"afb6804d78c19a0ca745598a59a520232d1da4e3690eeb7ba3a71f2a6687366a"},{"path":"src/task-system/reading/monitor-source-owner.ts","sha256":"86c96b50212f80c00d6ecf24c99c38737954dcea29c32fbde226877e26f0e733"},{"path":"src/task-system/reading/prepared-scientific-monitor.ts","sha256":"d8117012f62a83d11a1cb3f3972c3a25e6930db4913a00a8aa8118b244e983b7"},{"path":"src/task-system/reading/scientific-monitor-projection.ts","sha256":"ef668df3b452574944b068d2291ea71bacf4249d8ab82922808378c102dc6080"},{"path":"src/task-system/reading/scientific-monitor-provider.ts","sha256":"471dabf771d92671092c2663d03d5d8805d6c61e80179427ca7bf93c6e1942db"},{"path":"src/task-system/reading/scientific-parser-session.ts","sha256":"482838cf99232c1ea5244e726112a8cfe6e2b348b1bdc620972eefd81c423cc5"},{"path":"src/task-system/reading/source-bytes.ts","sha256":"4014298ec7c63fbb33a4512388fe9952a259d5762b72dcdb72e7a066d91b037d"},{"path":"src/task-system/reading/source-observation.ts","sha256":"64c724f704ec8d551bd4d08707d17af175303c19493020fafd4bdb4977b30142"},{"path":"src/task-system/reading/source-only-monitor.ts","sha256":"0fd773a0b3e05a66082c2ea579bbeebd913a1d3ae91a0d8fa4b22ea4c1cda13e"}]
++// Sources: [{"path":"src/core/advanced.ts","sha256":"6a211fe909c7359db772a0ba165b17c1521c3cab40820a7b3ba45c0ab38ab937"},{"path":"src/core/author-evaluations.ts","sha256":"1908afd21268c1a509467c18886c18b8f0682c958c5756cd4e0aa12414cf2655"},{"path":"src/core/catalog.ts","sha256":"7ca0e1c58e007448a4b088e8db2943b51e3f81f0ae53aee839ed77c3d7c1abb8"},{"path":"src/core/chemistry-text.ts","sha256":"4426a9d0b64fb951ed97307e4f520833aaced28eb5d976e6d4b620e4f08043bf"},{"path":"src/core/deep-equal.ts","sha256":"510273e890dfaa16a38596c4fa0a2a4b82c2b79c6bc0375b1c77f01ff3dcc33c"},{"path":"src/core/elements.ts","sha256":"c6d1b7f1fd535bc9a65061bc58857339e041bbdaf4a802461cf1863e101a7d16"},{"path":"src/core/fchk-reader.ts","sha256":"a389e39b16db879b7f09b359f3944999d2775cd19df1b57b62f104448e7307bc"},{"path":"src/core/fchk-records.ts","sha256":"1b84f66188aa6df5094b7166557c04b098ccc295f0a28b3a838150ab404ed599"},{"path":"src/core/gaussian-integral.ts","sha256":"cae9bb61b55cfa6fdffb67f300345d3b39c414a3e0748cb110e9aab740579f07"},{"path":"src/core/gaussian-reader.ts","sha256":"8aa7d8027a579837b4174c050bfe18787df5fff62763c74f55fb5a750e026b55"},{"path":"src/core/gaussian-source.ts","sha256":"062c305ae6cf4fc768a4f9bf3bbbaa1dcb7579214b31686442772609494f6426"},{"path":"src/core/gaussian-vibronic/jobs.ts","sha256":"6b1512e714a052ae3da1af8bb2781902acf80eb24c9cf461173127c8b2cf681b"},{"path":"src/core/gaussian-vibronic/sha256-stream.ts","sha256":"90bd68a8b2c5cb505301aa8b673edd304f6bc2cce9f6315ca5486292d60dc856"},{"path":"src/core/gaussian-vibronic/source.ts","sha256":"0a8f01f0a5c936ad3caadb0251622b81146ded498be2b7099b865be7a1ab9b76"},{"path":"src/core/orca-readers.ts","sha256":"660e9725e4c0d0c4f11409423cd72aaa7a235ab63d7f36985ef07e81032037bc"},{"path":"src/core/orca/assets.ts","sha256":"c1d0f080cead1040b5552516547c225341d3ed774e285fcefd0d3cdeca2435a6"},{"path":"src/core/orca/catalog.ts","sha256":"b5d5914cd878474cb12758d2030ed3053817c92c9b021eb6a88d09fa89582978"},{"path":"src/core/orca/input-source.ts","sha256":"2d801bc70814f6355daf8d5095c24ec367b8ee66c078ca0ec5bd1dd825c2a62c"},{"path":"src/core/orca/output-centers.ts","sha256":"6b342a6123690ede01f4b71d95207b151ef17220375f52cee77e37e347510fcf"},{"path":"src/core/parsers.ts","sha256":"2473dfd77a830fb6ddec697c2c94832da391abec8b978773a255bc232aefc5be"},{"path":"src/core/periodic-parsers.ts","sha256":"91d844278eafe08ee305820300aa99c062baa310f1c44148285dd95636d0e36e"},{"path":"src/core/periodic.ts","sha256":"8797010a4073c76178fdc8ccb3663a635f75d5919fd11a21874f74080e5847d7"},{"path":"src/core/solvents/index.ts","sha256":"79e6084978775976bd4dd980458a38c50d67af70da2d1121b8083e6c2f4c498c"},{"path":"src/core/solvents/policy.ts","sha256":"57a099e43f8f64b0b6fc07e331922589a5d88cd845dfbe8941f07e24eeff5a4b"},{"path":"src/core/tasks.ts","sha256":"23d47c19674abb111e3a31fc24b87d9e0ce7843f950a3246e485f1eb2f03b9b0"},{"path":"src/core/xyz-electronic-state.ts","sha256":"c841eebea34cf4aac56a7fe7f7cd72c89767c794b3529fb8e6ef9dd9fcf81414"},{"path":"src/data/cif-space-groups.json","sha256":"ce4da2164f5fe25a1bfbc9876161a0e91b475cbc4803e7431fb12fded9961e33"},{"path":"src/data/solvents-library.json","sha256":"b8c23f1afdb479d34d4fc8ac1409b780d34f5022266f89f0c1a8158e6d204d8b"},{"path":"src/modeling/view-superposition.ts","sha256":"5d2aca791c5f94bd57fbf706ce22671a0d2176717321f31c17b481583f1c4f97"},{"path":"src/results/auxiliary-source-lines.ts","sha256":"c912fae59841b29cc33ee7a22f5c2b93294d880a0a000bc192e6a3e3df119154"},{"path":"src/results/byte-text-lines.ts","sha256":"0d30efa7cd191ce08495dfde3032fe0905500942e663c42696a4330bfb60c051"},{"path":"src/results/contracts.ts","sha256":"538a5ee3c74840028fc1bbefce54c6fbd47f3146dda9ad32993fbd80511064ed"},{"path":"src/results/cube-reader.ts","sha256":"88e437c4fd053ba606460ed5416b1c96d0ae8bc8cb3f5e87576163f49d9be1db"},{"path":"src/results/fchk-scientific-reader.ts","sha256":"47ff2ba3e4d7d55261743691631259ee2b968dd3e502ce2d558e538b16d930af"},{"path":"src/results/fchk-wavefunction-capability.ts","sha256":"d8b5351844b179c923c908cd625ac3665457ccecad78c482ac582fe3e65fbf5b"},{"path":"src/results/gaussian-output-archive.ts","sha256":"0a4c718d7a24888a5d0f9c1120614b0f15446567e0a1b541385522ada83919b0"},{"path":"src/results/gaussian-scientific-parser.ts","sha256":"887adf8280474f3d575a5ccc3e7d3cf5f1a3093f65eb9290432936c735ded9cc"},{"path":"src/results/hess-companion.ts","sha256":"06783055a47f499ca838b872f327708f64e70e5dd6b78f13906b5e79cf48e0b0"},{"path":"src/results/hess-scientific-reader.ts","sha256":"03ad840a3c7d7254d2f12890ba612ddfb330063781201e1f60b4f5e7f3c705c1"},{"path":"src/results/md-aux-reader.ts","sha256":"39a9a833c2afdb81215374b1096017e817ed8d9c9bbb29aa1a8261179c8325f4"},{"path":"src/results/molden-structure-reader.ts","sha256":"25071672c1c5078912615e6054ab9e653e9b2dfb8410c1c2a8c6162423783c14"},{"path":"src/results/neb-auxiliary-reader.ts","sha256":"85b4764f7c6aa490f93b39b19b7ee2c45dea4ec4977c163623280550b27bedf5"},{"path":"src/results/optimization-reader.ts","sha256":"138f41085bba6757d7c86b2aa90eb06d02f299bc406b9a41637787e32b467a30"},{"path":"src/results/orca-scientific-parser.ts","sha256":"c0258e51ee7cca3df0d9d23aee18eb58e5dd7ba782867cd57708b73dbabf6ab5"},{"path":"src/results/output-lines.ts","sha256":"c26eb7b4b05d7625231e9e6757cd87203b7af1361f04eeb4d8f6311e84c37ec2"},{"path":"src/results/output-sections.ts","sha256":"481970e80f13ed079b11533747253f1f3773d4b9774d48d985fe7baacc2a8217"},{"path":"src/results/packed-trajectory-source.ts","sha256":"f37a95f554b861ebfb7e29bbd77699bb2b915d014bc6403638ae49190aa01129"},{"path":"src/results/prepared-frame-record.ts","sha256":"a75241d1bc37e6b5de0deaec09a9b0391205a54e196474d61212e799813f56eb"},{"path":"src/results/prepared-trajectory.ts","sha256":"22cf1a28b05c1798a1a64e132ad7cce3bda9d2c95871141e89dd2b9647adf2b9"},{"path":"src/results/scientific-contracts.ts","sha256":"8cb2fb3fad200b4fef96c799a10d34b32e6f62b1390c81fe6c17c617745d95f2"},{"path":"src/results/scientific-reader.ts","sha256":"91823c46a7014534714a517ccf2a6e41c755fbcf0f1426b7502d0a1690097d19"},{"path":"src/results/scientific-snapshot.ts","sha256":"affd38b5dd082b61437abbe84ee37d7b8b7d8be228c4d929326335fc990f086c"},{"path":"src/results/scientific-structure-metadata.ts","sha256":"1404fcf6156756a94686c44f3cb2071ac8c40ca5546d502f96e70266eb39e2d9"},{"path":"src/results/source-range.ts","sha256":"d7e2a384035a16b35677c2003df5171d1ee6bfe6d2ddf33e0015500b43586ec6"},{"path":"src/results/source-recognition.ts","sha256":"839a9fb257cd36c8f5cbc1542dadac4ffa3a1cf8834f27c8783b4e2ed16c9c1f"},{"path":"src/results/trajectory-operations.ts","sha256":"cc0d783cc591f163403cb943effbb3f054b1676919d1182e4c7638be1531bbb9"},{"path":"src/results/trajectory-page-assets.ts","sha256":"f66719f47e6b030e6a306dc95ed12c8311b85a78648b96f28b1a3c624fc37769"},{"path":"src/results/trajectory-stages.ts","sha256":"d6ee58dfab8bd9138474c064ec86ab65446bf34de7398028e6e5016445e3c231"},{"path":"src/results/trajectory-text-reader.ts","sha256":"174d59e19f5801efe4ae40afd7c0ef72305ce02da3edfdba7aeba78b46c7c635"},{"path":"src/results/xyz-reader.ts","sha256":"3ac898585979e6a63e14139a1b48a7127ceb71428ca7920b6d469e04f1a2993d"},{"path":"src/task-system/integration/input-structure.ts","sha256":"5c99e708cb1baad60b45605803c22de8e53434be961692a6c82544c914f756ee"},{"path":"src/task-system/reading/aux-classifier.ts","sha256":"d124d48552fc38279abe927a1aca52e0a0443acdb700c2c71009adb66d02b46f"},{"path":"src/task-system/reading/implementation-version.ts","sha256":"9c1a6e5d599822122b93b7c77d52730e13cb6a7b43c42e1592426706ab54147a"},{"path":"src/task-system/reading/incremental-scientific-reader.ts","sha256":"d710f74418d82c74fca26feeb02c9382e78307f121fa72aacf748444c140c723"},{"path":"src/task-system/reading/index.ts","sha256":"327d3cf31e1f84423956a73bd234f901ddd05d2219f62ca2f6ad428a029d128d"},{"path":"src/task-system/reading/monitor-results.ts","sha256":"afb6804d78c19a0ca745598a59a520232d1da4e3690eeb7ba3a71f2a6687366a"},{"path":"src/task-system/reading/monitor-source-owner.ts","sha256":"86c96b50212f80c00d6ecf24c99c38737954dcea29c32fbde226877e26f0e733"},{"path":"src/task-system/reading/prepared-scientific-monitor.ts","sha256":"d8117012f62a83d11a1cb3f3972c3a25e6930db4913a00a8aa8118b244e983b7"},{"path":"src/task-system/reading/scientific-monitor-projection.ts","sha256":"ef668df3b452574944b068d2291ea71bacf4249d8ab82922808378c102dc6080"},{"path":"src/task-system/reading/scientific-monitor-provider.ts","sha256":"471dabf771d92671092c2663d03d5d8805d6c61e80179427ca7bf93c6e1942db"},{"path":"src/task-system/reading/scientific-parser-session.ts","sha256":"482838cf99232c1ea5244e726112a8cfe6e2b348b1bdc620972eefd81c423cc5"},{"path":"src/task-system/reading/source-bytes.ts","sha256":"4014298ec7c63fbb33a4512388fe9952a259d5762b72dcdb72e7a066d91b037d"},{"path":"src/task-system/reading/source-observation.ts","sha256":"64c724f704ec8d551bd4d08707d17af175303c19493020fafd4bdb4977b30142"},{"path":"src/task-system/reading/source-only-monitor.ts","sha256":"0fd773a0b3e05a66082c2ea579bbeebd913a1d3ae91a0d8fa4b22ea4c1cda13e"}]
+ Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' });
+ //#region src/core/chemistry-text.ts
+ const utf8 = new TextDecoder("utf-8", {
+@@ -36068,7 +36068,15 @@ async function readNebAuxiliary(file, options = {}, _retentionLimit) {
+ 	try {
+ 		kind = kindOf(decodeChemistryBytes(prefix, { allowDamagedTail: true }));
+ 	} catch {
+-		return null;
++		const scanner = new CompleteByteLines(), lines = [];
++		scanner.append(prefix, (line) => lines.push(line.text));
++		if (!scanner.damageReason || kindOf(lines.join("\n")) !== "interpolation") return null;
++		if (!parseNebAuxiliary(lines, "interpolation", {
++			id: file.id,
++			name: file.name,
++			size: file.size
++		}).iterations.length) return null;
++		kind = "interpolation";
+ 	}
+ 	if (!kind) return null;
+ 	const source = {
+diff --git a/docs/macos/COMPARISON-AND-CREDITS.md b/docs/macos/COMPARISON-AND-CREDITS.md
+new file mode 100644
+index 0000000..114f2ca
+--- /dev/null
++++ b/docs/macos/COMPARISON-AND-CREDITS.md
+@@ -0,0 +1,56 @@
++# 本移植版与 Lactone Studio 的对比、取长补短说明与贡献声明
++
++日期：2026-12-23 · 对比者：`KevinLu0713`（GitHub） · 声明依据：根目录 `LICENSE.txt` 第五、七、八条
++
++## 0. 必须声明的贡献来源
++
++- **原版软件与作者**：**Ester Studio (ES)**（历史名称 SY-Studio / SciYue），原始作者兼著作权人 **Zixuan Zhang**，官方仓库 <https://github.com/Ahey1/Ester-Studio>，许可邮箱 `ddwz@sciyue.cn`。本仓库源码快照对应官方 **v2.2.7** Release 附件（应用源码 zip SHA-256 `a6427796…26db`，第三方对应源码沿用官方 v2.2.3 归档 SHA-256 `ead99292…ce48fc`；本地基线提交 `cca8474` 还原后已与 `source-export-manifest.json` 中全部 4,321 项哈希逐一核对一致）。
++- **社区先行移植版本**：**Lactone Studio**（简称 LS），由社区贡献者 **`mcardZH`**（<https://github.com/mcardZH>）维护的非官方修改版，仓库 <https://github.com/mcardZH/Lactone-Studio>。我们在本机只读抓取了其公开 `main` 分支文件清单与关键源码/文档进行技术对比，并在本地源码注释、本文件、commit 正文与上游社区链接 PR 中显式声明其贡献。
++
++## 1. 两个版本的定位与客观对比
++
++| 维度 | Lactone Studio（mcardZH） | 本移植版（KevinLu0713） | 简评 / 取舍 |
++| :--- | :--- | :--- | :--- |
++| **官方基线版本** | `v2.2.1`（发布标识 `v2.2.1-lactone.1`，2026-12-04；更早从 2.0.2/2.0.3 起步，带 `upstream-sync` 增量同步工具） | 官方 **`v2.2.7`**（2026-12-14 发布，修改标识 `2.2.7-kmac.1`） | 我们基线更新（多 6 个补丁版本修复，含周期预优化、PET 模型、CIF 周期轴确认等）；Lactone 有专门的上游同步脚本值得肯定。 |
++| **支持平台矩阵** | macOS arm64 + x64（`.app`/`.dmg`）、Windows zip、Linux AppImage / tar.gz | 当前聚焦 **macOS arm64**（Apple Silicon） | Lactone 覆盖面更广。我们代码全部用 `darwin` 守卫，后续要加 Intel x64 主要换对应 Electron/Python 包。 |
++| **本地半经验 xTB 与 tblite** | 内置 **macOS 原生 GNU xTB**（含参数库与重编译/重定位清单）、Python 环境含 `tblite` | 未内置本地 xTB（仅本地 RDKit 建模；量化计算走远程 SSH） | **Lactone 明显更强**。其 `xtb-runtime.darwin-arm64.lock.json` 等原生锁适配工程量很大；用户若急需 Mac 本地 xTB，可直接选用 Lactone。 |
++| **本地 Python 科学引擎形态** | PyInstaller / 原生冻结 `engine` 二进制（配合 `native-engine.spec`），并解决大量 Mach-O `@rpath`/`@loader_path` 重定位 | `python-build-standalone` **完整未冻结 Python 解释器** + 锁定 pip 依赖，由 `engine.py` 直接启动 | 我们刻意避开 PyInstaller 冻结对动态 import 的 hiddenimports 维护负担，以及 `sys.executable -I -c` 子进程在冻结模式下指向 `engine` 二进制的兼容陷阱（见 `pes_worker.py:626`）。python-build-standalone 本身可重定位，实测拷入 `.app` 后 `import rdkit/ase/spglib` 直接可用。 |
++| **MolVec OCR** | 换用 macOS JRE 并放开 `molvec.cjs` 平台校验，支持本地离线 OCR | 未适配（macOS 下不启用，不阻断启动） | Lactone 胜出；我们如实列为边界。 |
++| **波函数分析 / Multiwfn** | 支持并自动探测 Homebrew Multiwfn | 走内嵌 Python `engine.py --analysis` / `--orbitals` / `--surface`，外部 Multiwfn 需用户配置路径 | 双方都依赖用户自备 Multiwfn 做部分波函数计算。 |
++| **神经网络势（MLIP）** | 适配本地/Conda Python、`SCIYUE_NET_PYTHON`、`.dylib` 动态库与 MPS/CPU 回退 | 不支持本地 PES/MLIP（Windows `pes-runtime.cjs` 有 `win32-x64` 强校验） | Lactone 投入深；本版遵循用户选定范围（建模 + 远程计算），不在未验证情况下硬开 MLIP。 |
++| **SSH / Slurm 远程计算** | 修了私钥本机路径校验、Mac 环境选项、Darwin `process-identity` 探针（`sysctl`/`ioreg`/`ps`） | 修了私钥本机路径校验、隐藏 `local/wsl` 环境选项；**未重写本地进程身份探针**（实测任务宿主初始化在打包 `.app` 中正常启动，SSH 远端探针在远端 Linux 执行） | 我们吸取其路线图中发现的真实阻塞点，但省去约 150 行仅用于本机进程沙盒管理的探针代码，降低维护面。 |
++| **MCP 与 AI 终端** | 跨平台 HTTP/SSE/stdio MCP 服务、桥接原生工具、去除 `node-pty` 编译依赖的 `AgentTerminal` | 保留官方 `mcpHost`（Mac 下失败内部捕获、标记不可用，不影响主程序） | **Lactone 领先**。我们已实测 MCP 失败不会拖垮主进程，但 Mac 面板能力不如 Lactone 完整。 |
++| **测试体系** | 完整 `tests/` 目录（含 `engine-macos.test.mjs`、`package-macos.test.mjs`、`stage-darwin-runtime.test.mjs` 等）与 Vitest workflow | `npm run test:mac`（`node:test`，聚焦我们新增/修改的逻辑：Python 路径与参数、POSIX 私钥前后端校验、环境模式过滤）+ 打包后 `.app` 的 Playwright 端到端验证 | Lactone 测试套件体量更大；我们把可测纯逻辑抽出来做无额外依赖的快速单测，并附带真实 `.app` 启动/引擎验证脚本。 |
++| **打包与签名** | 自研 `package-macos.mjs`（930 行）+ `hdiutil` `.dmg` + ad-hoc `--deep` codesign | `@electron/packager`（`asar:false`）+ Inside-Out 精确签名（每个 Helper/Framework 独立封印 + JIT entitlements）+ `.dmg`（`hdiutil`）+ `--norsrc` zip | 在 Lactone `.dmg` 思路上补齐了标准 UTI 声明与嵌套签名一致性修复。 |
++
++## 2. 我们具体“取长补短”借鉴了 Lactone 的哪些点
++
++以下思路均来自 Lactone Studio（作者/维护者 **`mcardZH`**），已按其许可证与本项目原 `LICENSE.txt` 要求保留声明：
++
++1. **本机私钥路径按宿主 OS 判定绝对路径**
++   - 出处：Lactone `desktop/task-system/environments.cjs`（`localPath = platform === "win32" ? path.win32 : path.posix` 检查 `privateKeyPath`）及其 `docs/MACOS_PORTING_ROADMAP.md` 第 1、16 行指出的 Windows 盘符硬编码问题。
++   - 我们落地：官方 v2.2.7 `desktop/task-system/environments.cjs` 第 81 行原为 `path.win32.isAbsolute`，现改为 `(process.platform === "win32" ? path.win32 : path.posix).isAbsolute`。这直接修复了 Mac 用户无法保存 `/Users/.../.ssh/...` 私钥路径的阻断。
++2. **非 Windows 客户端仅展示 SSH / SSH+Slurm 环境选项**
++   - 出处：Lactone `src/web/task-system/environment-assistant.ts` 的 `detectClientPlatform` / `isSshOnlyClientPlatform` 及 `EnvironmentSettings.tsx` 的不支持环境提示。
++   - 我们的改进：抽出 `availableEnvironmentModes()`（非 Windows 明确返回 `["ssh", "slurm"]`，保留 Slurm 选项不丢），并在前端加载历史 `local`/`wsl` 草稿时显示明确切换提示（Lactone 的 `availableEnvironmentPresets` 只过滤 `connectionKind === 'ssh'`，我们改为显式模式列表避免歧义）。
++3. **AI 环境助手的本机私钥示例与说明去 Windows 化**
++   - 出处：同上 `environment-assistant.ts` 原示例 `C:\Users\...` 与 `privateKeyPath` 表格文案；由 Lactone 路线图指出路径语义差异后触发核查。
++   - 落地：`environmentPathPlaceholder` 按平台返回 `/Users/...`（macOS）、`/home/...`（Linux）或 `C:\...`（Windows）；AI 提示词明确区分“本机私钥路径”和“远端 Linux 路径”。
++4. **`.dmg` 布局（`/Applications` 软链接 + 安装说明文本 + `hdiutil create ... UDZO`）与 `.es`/`.sy` 文件关联**
++   - 出处：Lactone `scripts/release/package-macos.mjs`（约 875–889 行 `dmgStage` + `Applications` symlink + `hdiutil`）与 `MACOS_PORTING_ROADMAP.md` Phase 3 关于 `CFBundleDocumentTypes` 的建议。
++   - 我们的实现：使用 macOS 原生 `hdiutil`（无需安装 electron-builder 等额外重型依赖），并采用现代 macOS 的 `UTExportedTypeDeclarations` + `LSItemContentTypes` 声明 `.es`（Editor）和 `.sy`（Viewer）关联；zip 使用 `--norsrc` 避免 `._*` AppleDouble 文件破坏解压后的代码签名。
++5. **规范的“非官方修改版”声明与论文引用/免责结构**
++   - 出处：Lactone `README.md` 顶部的第七条例证声明块、第 5–6 节的引用说明（原版必引 + 修改版补充说明）与官方身份免责声明写法。
++   - 落地：本仓库 `README.md` 顶部声明块、`scripts/mac/build-macos-app.mjs` 生成的 `安装说明.txt`、GitHub Release 说明与应用内“使用说明与支持范围”（版本/关于信息）弹窗中的 `editionLabel`。
++   - 说明：应用户对界面简洁的要求，软件主名称、窗口标题和侧栏版本号保持官方 `Ester Studio v2.2.7` 不变；“非官方修改版”声明按第七条放在关于/版本信息弹窗、发布介绍和 README 中显著展示。
++
++## 3. 我们没有照搬 Lactone 的部分及原因
++
++- **PyInstaller 冻结 `engine` + 重平台锁清单（`native-profile.darwin-arm64.json` 等）**：体量巨大且对 v2.2.7 新增模块容易产生 hiddenimports/子进程解释器问题，违背本版“小改动跟随官方新版本”的目标。
++- **Darwin `process-identity`（`sysctl`/`ioreg`/`ps`）完整探针**：我们检索了官方 v2.2.7 源码，`currentIdentity` 在本机非 `win32` 返回 `unknown` 时，任务宿主仍能完成初始化（已在打包 `.app` 冒烟日志中确认无 `TASK_HOST` 崩溃）；本版只走远程 SSH 计算，不需要在本机 `launch`/`stop` 进程树沙盒。
++- **重写的跨平台 MCP HTTP/SSE 服务与去 node-pty 终端**：改造面大，留作后续可选方向；如未来要借鉴，同样需保留 `mcardZH` 与 Lactone Studio 的贡献声明。
++
++## 4. 许可与科研引用提醒
++
++- 本修改版整体沿用 `LICENSE.txt`（非商业免费、分发修改版须公开对应源码、不得销售软件副本、不得冒充官方）。
++- 发表学术论文时**必须引用原版 Ester Studio（Zixuan Zhang）**；若实际工作流得益于本社区 Mac 移植或 Lactone Studio，可在方法部分一并注明所用移植构建标识与仓库链接（例如 `macOS port based on Ester Studio v2.2.7, community build by KevinLu0713, https://github.com/KevinLu0713/Ester-Studio-Mac`），这属于 `LICENSE.txt` 第八条第 5 款允许“修改者另外准确说明自己的贡献”的合规方式，但不能替代对原版 Ester Studio 的必引。
+diff --git a/docs/macos/UPSTREAM-SNAPSHOT-README.md b/docs/macos/UPSTREAM-SNAPSHOT-README.md
+new file mode 100644
+index 0000000..7241336
+--- /dev/null
++++ b/docs/macos/UPSTREAM-SNAPSHOT-README.md
+@@ -0,0 +1,26 @@
++# Ester Studio (ES) source snapshot
++
++Ester Studio (ES), formerly SY-Studio/SciYue, uses `.es` project indexes for
++opening and saving projects. This snapshot contains the product and build
++source. Its `source-export-manifest.json`
++binds the actual source commit and exact exported files, including explicitly
++documented build-only transformations. It contains no development history,
++private scientific test corpus, developer state or internal acceptance receipts.
++
++Read [BUILDING.md](BUILDING.md) for the complete local build route. Project terms
++are in the root `LICENSE.txt`; exact third-party notices, source and build
++materials are indexed in `licenses/`. The acquisition contract is build material,
++not permission to redistribute a third-party component. A successful local build
++does not establish scientific validation, a tested Windows support matrix or
++approval for publication. Gaussian, ORCA, Multiwfn and g-xTB are external
++user-selected programs. Download g-xTB from its official
++[release page](https://github.com/grimme-lab/g-xtb/releases), retain the DLLs
++from the same archive, and select its `bin/xtb.exe` in Settings. Only actions
++that require an unconfigured external program are unavailable. Existing results
++remain readable without that program. The source and portable attachments do
++not distribute the g-xTB executable or its exclusive runtime.
++
++Current PES source/build/re-link materials are indexed by
++`third-party/pes-corresponding-source-index.json`. The root application license
++does not replace third-party library rights or the modification/debugging
++exceptions described in `licenses/THIRD_PARTY_RUNTIME_TERMS.md`.
+diff --git a/docs/plans/2026-12-23-macos-app-packaging.md b/docs/plans/2026-12-23-macos-app-packaging.md
+new file mode 100644
+index 0000000..9ceafa6
+--- /dev/null
++++ b/docs/plans/2026-12-23-macos-app-packaging.md
+@@ -0,0 +1,168 @@
++# Ester Studio macOS arm64 本机自用打包 Implementation Plan
++
++> **For implementer:** Execute task-by-task (subagents via Agent tool allowed for disjoint files; main agent owns git commits). User pre-approved execution and waived plan review.
++
++**Goal:** 产出一个在本机 Apple Silicon Mac 上双击可用、支持本地 RDKit 建模与远程 SSH Linux 计算的 `Ester Studio.app`（arm64，ad-hoc 签名）。
++
++**Architecture:** Electron 44.7.0 壳（`asar: false`）+ 内嵌 python-build-standalone CPython 3.12 arm64（rdkit/numpy/scipy/ase/spglib）+ 最小 `darwin` 分支绕过 Windows 便携目录/运行时锁；远程任务走现有 `ssh2` + 远端 Linux POSIX runner。
++
++**Tech Stack:** Electron 44.7.0、`@electron/packager`、React 19/Vite 8、Python 3.12 + RDKit、Node 内置 `node --test`。
++
++**硬性约束（用户指令）：**
++- 从易到难执行；先跑通前端和 Electron 启动，再内嵌 Python，最后打 `.app`。
++- 同一移植报错最多修复 2–3 轮；遇到反复报错或 Windows 深层原生耦合（PES/libxtb、DPAPI、Windows Job 等）无法简单绕开时，停止死磕，保留现场与日志，向用户报告并请其审阅。
++- 子智能体只改自己负责的文件、不做 `git commit`，提交由主智能体统一执行。
++- `release/`、`.local/`、`.build/` 等产物目录不提交 Git。
++
++---
++
++### Task 1: 依赖安装与前端/运行时资产构建（最易）
++
++**Objective:** 安装锁定依赖并确认前端与跨平台 runtime 准备脚本能否在 macOS arm64 直接通过。
++
++**Files:**
++- Modify: `package.json`、`package-lock.json`（后续安装 `@electron/packager` 时）
++- Modify: `.gitignore`（追加 `.local/`、`build/macos/`、`release/`）
++
++**Steps:**
++1. 更新 `.gitignore` 追加：
++   ```gitignore
++   .local/
++   build/
++   release/
++   *.app
++   ```
++   （保留之前已有的 `build/`、`dist/` 等，避免重复。）
++2. 执行 `npm ci`（默认 registry 超时/过慢时改用 `--registry=https://registry.npmmirror.com` 并设置 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`）。
++3. 执行 `npm run build`（内部含 `prebuild` → `node scripts/prepare-runtime-assets.mjs` 与 `tsc --noEmit && vite build`）。
++   - 若报 Node 版本或 `node:zlib` zstd 缺失，下载 Node 24 darwin-arm64 到 `.local/macos-cache/node24` 后用其 `bin/npm run build`。
++   - 若 `prepare-runtime-assets.mjs` 内某个子步骤为 Windows 专属，只在 `scripts/prepare-runtime-assets.mjs` 或调用处加最小 `process.platform === 'darwin'` 分支跳过 Windows 专属项（保持跨平台项：preload、3dmol patch、prepare-chemistry、task-system 公共生成）。
++4. 验证：`ls -lh dist/index.html`，`npx tsc --noEmit` 通过。
++5. Commit：`chore: prepare cross-platform build for macOS`。
++
++---
++
++### Task 2: 内嵌 macOS Python 运行时脚本与锁定依赖（中等，可派子智能体）
++
++**Objective:** 提供幂等脚本，在项目缓存目录准备可重定位的 CPython 3.12 arm64 运行时并安装建模依赖。
++
++**Files:**
++- Create: `scripts/mac/prepare-python-runtime.mjs`
++- Create: `scripts/mac/python-runtime.lock.json`（记录 python-build-standalone release tag、asset 名、SHA-256、大小）
++- Create: `scripts/mac/python-requirements-macos-arm64.txt`（锁定 `numpy`、`scipy`、`rdkit`、`ase`、`spglib` 的精确版本）
++- Test: `scripts/mac/test-python-runtime.mjs`（Node 断言脚本，验证运行时文件存在且干净环境可跑）
++
++**Steps:**
++1. 通过 GitHub API（或直接查 `astral-sh/python-build-standalone` releases）选定一个稳定 release 中 `cpython-3.12.*-aarch64-apple-darwin-install_only.tar.gz`，写入 `python-runtime.lock.json`（版本、tag、url、sha256）。
++2. `prepare-python-runtime.mjs` 逻辑：
++   - 目标缓存目录：`.local/macos-cache/python-runtime`（内部布局为解压后的根，含 `bin/python3`）。
++   - 已存在标记 `.ester-mac-runtime-ready` 且其记录的 sha256 匹配则直接复用退出 0。
++   - 下载 tarball 到 `.local/macos-cache/downloads/`（先直连 `github.com`，超时/低速时改用 `https://ghfast.top/<url>`；固定 IP 解析失败时重新 `dig` 解析，单连接或 4 路分片，失败最多 3 轮）。
++   - 校验 SHA-256 后解压到临时目录再原子替换到目标目录。
++   - 用该运行时的 `bin/python3 -m pip install --no-cache-dir -r ...` 安装依赖（首次解析版本后把 `pip freeze` 中 numpy/scipy/rdkit/ase/spglib 精确版本写回 requirements 锁文件；重跑时严格按锁文件安装）。
++   - 清理 `__pycache__` 以外的测试大文件可选；不删 `libpython` 和 `.dylib`。
++   - 写入 ready 标记。
++3. 支持可选输出参数 `--output <dir>`（供后续测试指定独立目录），默认输出到缓存目录。
++4. 验证（`env -i PATH=/usr/bin:/bin` 干净环境）：
++   - `<python> -c "import rdkit, numpy, scipy, ase, spglib; print('OK')"`
++   - `<python> desktop/chemistry/engine.py --capabilities` 输出合法 JSON（注意运行目录 `cwd=desktop/chemistry` 或用 `PYTHONPATH` 指向该目录做测试）。
++5. 验证完成后子智能体只汇报路径和结果，不提交 git；主智能体提交：`feat: add macOS bundled Python runtime preparation`。
++
++---
++
++### Task 3: `desktop/runtime.cjs` 的 Darwin 分支（TDD）
++
++**Objective:** 让打包后的 Mac 应用通过内嵌 Python 运行 `engine.py` 与 `engine.py --surface`。
++
++**Files:**
++- Modify: `desktop/runtime.cjs`
++- Create: `scripts/mac/test-runtime-darwin.test.mjs`（`node:test` + `node:assert/strict` + `os.tmpdir()` 临时目录）
++
++**Steps:**
++1. 写失败测试（在 macOS 本机直接以 `process.platform === 'darwin'` 运行）：
++   - 构造临时 `resourcesPath`：`mkdir -p <tmp>/chemistry-python/bin`，写入可执行假 `python3`（shell 脚本或 symlink `/usr/bin/true` 占位后检查参数形状）；构造 `appPath/desktop/chemistry/engine.py`。
++   - 断言 `chemistryRuntime({ packaged: true, resourcesPath, appPath })`：
++     - `executable` 以 `chemistry-python/bin/python3` 结尾（若 `python3` 不存在但 `python3.12` 存在则回退 `python3.12`）；
++     - `args` 为 `['-B', '-X', 'utf8', <appPath>/desktop/chemistry/engine.py]`（不附带多余的脚本参数）；
++     - 附带 `env` 中 `PYTHONNOUSERSITE: '1'` 且不含外部 `PYTHONPATH`（检查现有调用方如何合并 `env`，保持接口兼容：若 `chemistryRuntime` 原返回不含 `env`，查看调用点是否透传 `.env`；若不透传则在返回里加 `env` 并在主进程 spawn 处或 `python-spawn.cjs` 合并，优先用最小改动）。
++   - 断言 `surfaceRuntime({ packaged: true, resourcesPath, appPath })` 的 `args` 末尾包含 `--surface`。
++   - 断言缺失 python3 时抛出明确错误而非去读 `.local/dependencies/win-x64`。
++2. 运行 `node --test scripts/mac/test-runtime-darwin.test.mjs` 确认失败。
++3. 修改 `desktop/runtime.cjs`：
++   - 文件顶部或内部判断 `process.platform === 'darwin'`，`packaged` 分支走新 helper `darwinChemistryRuntime({ resourcesPath, appPath })`；`surfaceRuntime` 在 `darwin` 下直接返回 `{ ...darwinChemistryRuntime(...), args: [...runtime.args, '--surface'], cwd: runtime.cwd, env: runtime.env }`。
++   - 非 `darwin` 分支代码逐字保留。
++4. 运行测试通过。
++5. Commit：`feat: support bundled Python runtime on macOS`。
++
++---
++
++### Task 4: `desktop/main.cjs` 打包态 Darwin 用户目录与启动分支 + 非打包冒烟
++
++**Objective:** 打包态 Mac 应用不把数据写进 `.app`，跳过 Windows 便携目录与更新链；在正式打 `.app` 前先用 Electron 直接加载源码冒烟。
++
++**Files:**
++- Modify: `desktop/main.cjs`（约 110–220 行 `portableProfile` 初始化区、`programRoot` 行 140 附近、行 210–220 便携更新检查处）
++
++**Steps:**
++1. 设计最小改动结构：
++   - 定义 `const darwinPackaged = app.isPackaged && process.platform === 'darwin';`。
++   - 将 `if (isolatedIO) {...} else if (app.isPackaged) {...} else {...}` 改为：在 `app.isPackaged && process.platform === 'darwin'` 分支里：
++     ```js
++     const profile = prepareVersionProfile(fsSync, app.getPath('appData'), 'Ester Studio');
++     // 或显式 app.setPath('userData', path.join(app.getPath('appData'), 'Ester Studio', ...))
++     app.setPath('userData', profile);
++     app.setPath('sessionData', path.join(profile, 'session'));
++     ```
++     具体以不触发 `prepareVersionProfile` 内部 Windows 检查为准（先读 `prepareVersionProfile` 所在模块确认跨平台，否则直接 `fsSync.mkdirSync(..., { recursive: true })` 后 `app.setPath`）。
++   - `programRoot`：`darwinPackaged ? process.resourcesPath : (installedLayout?.slotRoot ?? portableProfile?.layout?.distributionRoot ?? appPath)`。
++   - 行 210 `if (ownsProfile && portableRoot && !installedLayout)` 在 darwinPackaged 下 `portableProfile` 为 `null` 时自然跳过；检查其余引用 `portableProfile?.` 的地方是否都有可选链或判空（若发现未判空的顶层调用，在 darwinPackaged 下跳过或给空 profile 对象，优先最小判空保护）。
++2. 先用未打包 Electron 冒烟（`app.isPackaged === false`）：
++   - 执行 `SCIYUE_PYTHON=<Task2 python3 绝对路径> npx electron .`（或 `node scripts/desktop-start.mjs` 加 env）。
++   - 观察是否出现主窗口、主进程是否报错（用 `@playwright/test` 的 `_electron.launch({ args: ['.'], env: { ...process.env, SCIYUE_PYTHON: ... } })` 更可控，15–30 秒超时内检查 `firstWindow()` 可见、无 crash）。
++   - 记录并修复启动阻断（每处最多 2–3 轮；深度 Windows 绑定则跳过该功能或停下来报告）。
++3. Commit：`feat: bootstrap packaged macOS profile paths and verify Electron startup`。
++
++---
++
++### Task 5: `.app` 打包脚本、图标与 ad-hoc 签名
++
++**Objective:** 一条命令生成 arm64 `.app`、签名并输出 zip。
++
++**Files:**
++- Modify: `package.json`（devDependencies 加 `@electron/packager`；scripts 加 `"build:mac": "node scripts/mac/build-macos-app.mjs"`）
++- Create: `scripts/mac/build-macos-app.mjs`
++
++**Steps:**
++1. 安装 packager：`npm install --save-dev @electron/packager`（与现有 npm lock 一致）。
++2. 准备图标：用 `sips` 将 `public/brand-icon.png` 生成 iconset 各尺寸 PNG，`iconutil -c icns` 输出 `build/macos/icon.icns`（若原图非正方形，先检查 `sips -g pixelWidth -g pixelHeight`，居中裁剪成正方形）。
++3. `build-macos-app.mjs` 流程：
++   - 确保前端 `dist/` 与 runtime assets 已构建（调用已验证的构建命令）。
++   - 调用 `node scripts/mac/prepare-python-runtime.mjs` 确保缓存运行时就绪。
++   - 调 `@electron/packager` API `packager({ dir: root, out: 'build/macos/packager-out', name: 'Ester Studio', platform: 'darwin', arch: 'arm64', electronVersion: '44.7.0', appBundleId: 'studio.ester.desktop', icon: icnsPath, asar: false, prune: true, overwrite: true, executableName: 'Ester Studio', ignore: [...] })`。
++     - `ignore` 用正则排除根级 `.git`、`.local`、`release`、`build`（注意不能误排 `Resources/app` 内需要的构建输出目录——所以先把 `build` 从 ignore 排除或把临时目录放 `.local/mac-build/`！**统一用 `.local/mac-build/` 存放打包中间产物与 icon.icns**，最终 `.app` 移到 `release/mac-arm64/`，避免 ignore 规则误杀源码里的 `build` 路径）、`docs`、`portal`、`third-party/corresponding-sources`、`third-party/build-inputs`、`third-party/pes-libxtb` 等大目录；保留 `desktop`、`dist`、`src`、`public`、`scripts`（或排除 `scripts` 中非运行必需项，若运行时不引用则排除 `scripts/release`）、`licenses`、`skills`、`package.json`、`node_modules`（由 prune 裁剪）。
++   - 打包完成后：
++     - 将缓存的 python 运行时复制到 `<app>/Contents/Resources/chemistry-python/`（用 `ditto` 保留权限与 symlink）。
++     - 确认 `<app>/Contents/Resources/licenses` 存在（若 appPath 已是 `Resources/app`，顶层 `programRoot` 指向 `Resources`，因此需要同时放一份 `licenses/` 到 `Contents/Resources/licenses`）。
++     - 递归找出 `chemistry-python` 下所有 Mach-O 文件（`file` 输出含 `Mach-O`），`chmod +x` 可执行文件后逐个 `codesign --force --sign - <file>`。
++     - 外层 `.app` 执行 `codesign --force --deep --sign - <app>`，再 `codesign --verify --deep --strict <app>`。
++     - 移动到 `release/mac-arm64/Ester Studio.app`，并用 `ditto -c -k --keepParent` 生成 `Ester-Studio-v2.2.7-mac-arm64.zip`。
++4. Commit：`feat: add macOS .app packaging script`。
++
++---
++
++### Task 6: 端到端验证（打包后 `.app`）
++
++**Objective:** 在真实打包产物上验证启动、本地建模后端与用户目录隔离。
++
++**Steps:**
++1. `npm run build:mac` 完整跑通。
++2. `codesign --verify --deep --strict "release/mac-arm64/Ester Studio.app"` 与 `lipo -info` 检查主二进制、内嵌 `python3.12` 均为 arm64。
++3. 干净环境（`env -i PATH=/usr/bin:/bin HOME="$TMPDIR"`）下运行包内 Python：
++   - `engine.py --capabilities` 返回 JSON；
++   - 用 `node` 或 `python` 调 `engine.py` 发一个最小合法结构生成/成键请求（参照 `engine.py` `main()` 输入格式，或直接 `from rdkit import Chem; from rdkit.Chem import AllChem` + 调 `engine.py` 入口一次），确认不依赖外部 Conda。
++4. 用 Playwright `_electron.launch({ executablePath: '<...>/Contents/MacOS/Ester Studio', args: [] })`（必要时加 `ELECTRON_EXTRA_LAUNCH_ARGS` 或 `args: ['--no-sandbox']`）启动 `.app`：
++   - 30 秒内拿到 `window()`，标题非空、body 非空白，截图保存到 `.local/macos-verify/app.png`；
++   - 记录主进程 console/exit 异常；
++   - 检查 `~/Library/Application Support/` 下新建了应用数据目录，且 `find "release/mac-arm64/Ester Studio.app" -newer <marker>` 无运行时写入的 `data/`、`cache/`。
++5. 若第 4 步出现 Windows 专属顶层校验阻断，回到 Task 4 原则：每处最多修 2–3 轮；超过或涉及深层 Windows 原生模块（DPAPI `.node`、便携签名证明、PES 锁）无法绕开时，**停止重试，保留日志和当前 diff，向用户汇报等待审阅**。
++6. 全部通过后 `git status` 确认无构建产物混入，提交剩余源码修复：`feat: complete macOS arm64 app build and verification`。
+diff --git a/docs/superpowers/specs/2026-12-23-macos-app-packaging-design.md b/docs/superpowers/specs/2026-12-23-macos-app-packaging-design.md
+new file mode 100644
+index 0000000..674faf9
+--- /dev/null
++++ b/docs/superpowers/specs/2026-12-23-macos-app-packaging-design.md
+@@ -0,0 +1,86 @@
++# Ester Studio v2.2.7 macOS 本机自用打包设计
++
++日期：2026-12-23
++
++## 1. 目标与范围
++
++- 目标产物：`release/mac-arm64/Ester Studio.app`（Apple Silicon arm64，ad-hoc 签名，本机双击可用）及对应 zip 备份包。
++- 范围内功能：
++  - Mac 本地界面、项目管理、2D/3D 建模、RDKit 成键识别与 3D 生成、基础晶体建模操作。
++  - 结果文件导入与可视化（含 `.cub` 格点等）。
++  - SSH 连接远程 Linux 服务器/超算，提交、监控并取回 Gaussian / ORCA 计算（依赖远端 Linux 环境；实机 SSH 端到端验证需要用户提供服务器）。
++- 明确不在首期范围：
++  - Windows 内置 PES / 神经网络势（`win32-x64` 平台锁与 PyTorch/CUDA 生态）。
++  - 官方 `win-x64` xTB 便携运行时锁（不禁止后续单独适配 Mac 原生 xTB）。
++  - 本地 OCR Windows Python 模型环境、Windows Job Object / DPAPI、Windows 自动更新与便携槽位迁移。
++  - 上述不支持的功能在 Mac 下不得导致应用启动崩溃，应保留原有错误或返回明确平台不支持提示。
++- 构建约束（用户指令）：
++  - 从易到难推进，先通界面与 Electron 壳，再通内嵌 Python 建模，最后完成 `.app` 打包与验收。
++  - 同一移植报错最多尝试 2–3 轮修复；遇到超困难或 Windows 深层原生耦合问题，停止死磕，隔离记录并交由用户审阅。
++  - 可使用子智能体（模型 `kimi-code/k3.2-flash`）分担独立文件任务，主智能体统一验收和 Git 提交。
++
++## 2. 运行时与目录架构
++
++### 2.1 `.app` 布局
++
++```text
++Ester Studio.app/Contents/
++├── MacOS/Ester Studio              # Electron arm64 可执行文件
++├── Resources/
++│   ├── app/                        # package.json、dist/、desktop/、licenses/ 等运行必需文件
++│   ├── chemistry-python/           # 内嵌 CPython 3.12 (macOS arm64) + rdkit/numpy/scipy/ase/spglib
++│   └── licenses/                   # 许可证与第三方声明
++└── Frameworks/                     # Electron 框架与内置动态库
++```
++
++- bundle id：`studio.ester.desktop`。
++- 用户数据目录：`~/Library/Application Support/Ester Studio/` 下的版本化子目录（复用现有 `prepareVersionProfile` 思路），缓存、日志、临时目录放入标准 macOS 用户目录树，绝不写入 `.app` 内部。
++
++### 2.2 数据流
++
++- 本地建模：渲染进程 → 现有 IPC → `chemistryRuntime`（`darwin` 打包分支返回内嵌 `python3` + `-B -X utf8` + `engine.py` 绝对路径）→ 子进程输出 JSON。
++- 格点/表面入口（`--surface`）：`darwin` 下同样调用 `engine.py --surface`（源码实际存在 `surface_worker.py`，原 `surfaceRuntime` 在打包分支引用的 `desktop/chemistry/portable_surface.py` 不存在）。
++- Python 子进程环境隔离：移除外部 `PYTHONPATH`，设 `PYTHONNOUSERSITE=1`，不回退到系统 Conda 或 Windows 锁文件。
++- 远程 SSH：使用项目现有 `ssh2` transport 与远端 POSIX runner（远端为 Linux，远端 `/proc` 探针在远端执行，与 Mac 本机无关）。
++
++## 3. 最小源码改动（均用 `process.platform === 'darwin'` 保护）
++
++1. `desktop/main.cjs`
++   - `app.isPackaged && process.platform === 'darwin'` 时，不调用 `resolveInstalledLayout` / `resolvePortableLayout` / `createPortableProfile`，改用标准 `app.getPath('userData')`（设置版本化目录）并跳过仅 Windows 便携版适用的 `inspectPortableUpdate`、`migrateUpdateProfile`、便携启动票据断言等启动分支。
++   - `darwin` 下 `programRoot` 指向 `process.resourcesPath`（保证许可证等读取路径正确）。
++   - 若启动链路上还有其他顶层 Windows 文件/签名断言（如 OCR runtime、MCP DPAPI、依赖证明 `dependencies.json`），在 `darwin` 下最小跳过或降级为 `null`/未安装状态，并逐项在提交说明中列出。
++2. `desktop/runtime.cjs`
++   - 新增 darwin 打包分支：定位 `process.resourcesPath/chemistry-python/bin/python3`（兼容 `bin/python3.12`）与 `appPath/desktop/chemistry/engine.py`，校验存在后返回 Python 启动参数与环境。
++   - `surfaceRuntime` 在 `darwin` 下走 `chemistryRuntime` 追加 `--surface`，不走 `resolvePesRuntime`。
++3. 按需触碰的其他文件：只在实跑证明存在顶层启动阻断时才改，并严格限制在 `darwin` 分支。
++
++## 4. 构建链与脚本
++
++- 包管理：使用现有 `package-lock.json` 执行 `npm ci`（网络慢时可用 npmmirror registry / Electron mirror，不篡改依赖版本）。新增 devDependency：`@electron/packager`（如重编译 `node-pty` 需要则加 `@electron/rebuild`）。
++- Node 版本：先测本机 Node `22.23.1`；若 `npm run build` 或运行准备脚本要求 Node 24 / `node:zlib` zstd，下载项目私有 Node 24 arm64 到 `.local/macos-cache/node24/` 使用，不改系统全局 Node。
++- 前端与 preload 准备：执行跨平台必需步骤（`prepare-preload.mjs`、`3dmol-bond-primitives.cjs`、前端 `tsc --noEmit && vite build` 等）；若 `prepare:runtime` 内含 Windows 专属脚本，在 Mac 构建脚本中拆分调用跨平台子集或加 `darwin` 保护。
++- 内嵌 Python：
++  - 使用固定版本、固定 SHA-256 的 python-build-standalone CPython 3.12 macOS arm64 包，支持 `ghfast.top` 镜像回退。
++  - 用 `pip` 安装并解析 `numpy`、`scipy`、`rdkit`、`ase`、`spglib`（不装 PyTorch），确定版本后固化为 `scripts/mac/python-requirements-macos-arm64.txt`。
++  - 幂等缓存目录：`.local/macos-cache/python-runtime/`。
++- `node-pty`：仅在 MCP 终端 worker 惰性加载。打包时尝试为 Electron 44.7.0 arm64 重编译；失败不阻断 `.app` 产出，仅终端功能提示不可用。
++- 图标：用 `sips` + `iconutil` 从项目现有 PNG 图标生成 `.icns`。
++- 打包入口：`scripts/mac/build-macos-app.mjs`，`package.json` 增加 `build:mac` 脚本。
++  - 必须设置 `asar: false`，让 `desktop/chemistry/*.py` 以真实磁盘路径存在，供外部 Python 子进程直接读取。
++  - 配置 `ignore` 排除 `.git`、`.local`、`release`、`docs/superpowers`、`portal` 以及 `third-party/corresponding-sources`、`third-party/build-inputs` 等大体积源码/构建归档（许可证读取的顶层 `licenses/` 必须保留），并由 packager 裁剪 devDependencies。
++  - 产物输出到 `release/mac-arm64/`，`release/`、`.local/` 加入 `.gitignore`。
++  - 先签内嵌 Python 内所有 Mach-O `.dylib` / `.so` 与可执行文件，再 ad-hoc `codesign --force --sign -` 签外层 `.app`（避免破坏嵌套签名）。
++  - 用 `ditto -c -k --keepParent` 生成 zip。
++
++## 5. 错误处理
++
++- `darwin` 下内嵌 Python 或 `engine.py` 缺失时，抛出带明确路径的错误，不进入 `developmentNative`（其强制断言 `win32-x64`）。
++- 所有修改保持 Windows 原有分支语义不变。
++- 远程 SSH 实机提交若因缺少服务器/账号未能验证，如实标记“未实机验证”，不伪造成功结论。
++
++## 6. 验收标准
++
++1. `npm run build:mac` 可重复执行成功，产出 `.app` 与 zip；`codesign --verify --deep --strict` 通过；`lipo -info` 确认主程序与内嵌 Python 为 arm64。
++2. 干净环境（`env -i PATH=/usr/bin:/bin`）下，内嵌 Python 执行 `engine.py --capabilities` 成功，并完成一次最小 RDKit 3D 结构生成或成键识别请求。
++3. 通过 Playwright Electron API 启动打包后的 `.app`：窗口正常渲染非白屏、无启动即崩溃、用户数据落在 `~/Library/Application Support/` 下且 `.app` 内无运行时新增文件。
++4. 代码、脚本、依赖锁与设计文档分开提交到 Git，工作区最终无未预期的构建产物混入。
+diff --git a/package-lock.json b/package-lock.json
+index 060d208..ba8f77d 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -17,8 +17,8 @@
+         "ketcher-core": "3.18.0",
+         "ketcher-react": "3.18.0",
+         "ketcher-standalone": "3.18.0",
+-        "mdast-util-from-markdown": "0.8.5",
+         "lucide-react": "1.52.0",
++        "mdast-util-from-markdown": "0.8.5",
+         "node-pty": "1.1.0",
+         "react": "19.3.0",
+         "react-dom": "19.3.0",
+@@ -29,6 +29,7 @@
+         "@babel/generator": "7.29.12",
+         "@babel/parser": "7.29.12",
+         "@babel/traverse": "7.29.12",
++        "@electron/packager": "^20.3.1",
+         "@playwright/test": "1.63.0",
+         "@storybook/react-vite": "10.6.6",
+         "@types/node": "26.6.4",
+@@ -466,6 +467,75 @@
+         "node": ">=22.12.0"
+       }
+     },
++    "node_modules/@electron/asar": {
++      "version": "4.3.4",
++      "resolved": "https://registry.npmmirror.com/@electron/asar/-/asar-4.3.4.tgz",
++      "integrity": "sha512-wMqBW59rlXFknVi29koZopvKlHBEOy2m48kHagjOGV+oQ8rxMjHmPvfdRVb0J+5j6eRHsoU0WotaBNCaepVLIA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "glob": "^14.0.2",
++        "minimatch": "^11.0.1"
++      },
++      "bin": {
++        "asar": "bin/asar.mjs"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
++    "node_modules/@electron/asar/node_modules/glob": {
++      "version": "14.0.9",
++      "resolved": "https://registry.npmmirror.com/glob/-/glob-14.0.9.tgz",
++      "integrity": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
++      "dev": true,
++      "license": "BlueOak-1.0.0",
++      "dependencies": {
++        "minimatch": "^11.0.8",
++        "minipass": "^7.1.3",
++        "path-scurry": "^3.0.0"
++      },
++      "engines": {
++        "node": "18 || 20 || >=22"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
++    "node_modules/@electron/asar/node_modules/minimatch": {
++      "version": "11.0.22",
++      "resolved": "https://registry.npmmirror.com/minimatch/-/minimatch-11.0.22.tgz",
++      "integrity": "sha512-1/hfIjxy9W/DwrhEJSixQiEok82IMlLFK8Wsov3AkQrDz4nYD2jkRhSApxw0enJAodDGUf6Z14aS0IFj5f9SxA==",
++      "dev": true,
++      "license": "BlueOak-1.0.0",
++      "dependencies": {
++        "@isaacs/nonrecursive-glob-match": "^1.1.10",
++        "brace-expansion": "^5.1.6"
++      },
++      "engines": {
++        "node": "20 || >=22"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
++    "node_modules/@electron/asar/node_modules/path-scurry": {
++      "version": "3.0.3",
++      "resolved": "https://registry.npmmirror.com/path-scurry/-/path-scurry-3.0.3.tgz",
++      "integrity": "sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==",
++      "dev": true,
++      "license": "BlueOak-1.0.0",
++      "dependencies": {
++        "lru-cache": "^11.0.0",
++        "minipass": "^7.1.2"
++      },
++      "engines": {
++        "node": "18 || 20 || >=22"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
+     "node_modules/@electron/get": {
+       "version": "5.1.0",
+       "resolved": "https://registry.npmjs.org/@electron/get/-/get-5.1.0.tgz",
+@@ -487,6 +557,122 @@
+         "undici": "^7.24.4"
+       }
+     },
++    "node_modules/@electron/notarize": {
++      "version": "3.1.2",
++      "resolved": "https://registry.npmmirror.com/@electron/notarize/-/notarize-3.1.2.tgz",
++      "integrity": "sha512-S/EH6W/GTe3XiD4oYHW+6xuUWZWjc9F5gayMrNdmRLv7qG9KRYmYE26+RDgC1hYUZVY3qLpa1VftxuL+sL5VQg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.0",
++        "promise-retry": "^2.0.1"
++      },
++      "engines": {
++        "node": ">= 22.12.0"
++      }
++    },
++    "node_modules/@electron/osx-sign": {
++      "version": "2.7.3",
++      "resolved": "https://registry.npmmirror.com/@electron/osx-sign/-/osx-sign-2.7.3.tgz",
++      "integrity": "sha512-ZWrSreH3+KnhNUAxrhbpBFx0j5NyjIMtIsk/dDhMapIDUY10mxsUi+XGFePitRM339PX6Z4sxHVdYf2BU5JJnQ==",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "debug": "^4.3.4",
++        "isbinaryfile": "^4.0.8",
++        "plist": "^5.0.1",
++        "semver": "^7.7.1"
++      },
++      "bin": {
++        "electron-osx-flat": "bin/electron-osx-flat.mjs",
++        "electron-osx-sign": "bin/electron-osx-sign.mjs"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
++    "node_modules/@electron/osx-sign/node_modules/plist": {
++      "version": "5.2.2",
++      "resolved": "https://registry.npmmirror.com/plist/-/plist-5.2.2.tgz",
++      "integrity": "sha512-RbXXDtOw7DlOUi2yDP0b9TBF67AV1LHDp6uR6hCLxJ08WI4TKCt7PqcFNKtOWNG9t3la1CEZ6cn0GMcnYXFBaA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@xmldom/xmldom": "^0.9.10",
++        "xmlbuilder": "^15.1.1"
++      },
++      "engines": {
++        "node": ">=18"
++      }
++    },
++    "node_modules/@electron/packager": {
++      "version": "20.3.1",
++      "resolved": "https://registry.npmmirror.com/@electron/packager/-/packager-20.3.1.tgz",
++      "integrity": "sha512-CYg4fnx9GPmNzs1EV7Nnb66Ag58CVYRlIGYTE4hluMUACur7hNZ5JBDh1P59HYA27CUQfOncLlN2Dm/fDZRpbw==",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "@electron-internal/extract-zip": "^1.0.1",
++        "@electron/asar": "^4.0.1",
++        "@electron/get": "^5.0.0",
++        "@electron/notarize": "^3.1.0",
++        "@electron/osx-sign": "^2.2.0",
++        "@electron/universal": "^3.0.1",
++        "@electron/windows-sign": "^2.0.2",
++        "@malept/cross-spawn-promise": "^2.0.0",
++        "debug": "^4.4.1",
++        "filenamify": "^6.0.0",
++        "galactus": "^2.0.2",
++        "graceful-fs": "^4.2.11",
++        "junk": "^4.0.1",
++        "plist": "^3.1.0",
++        "resedit": "^2.0.3",
++        "semver": "^7.7.2",
++        "yargs-parser": "^22.0.0"
++      },
++      "bin": {
++        "electron-packager": "bin/electron-packager.mjs"
++      },
++      "engines": {
++        "node": ">= 22.12.0"
++      },
++      "funding": {
++        "url": "https://github.com/electron/packager?sponsor=1"
++      }
++    },
++    "node_modules/@electron/universal": {
++      "version": "3.0.6",
++      "resolved": "https://registry.npmmirror.com/@electron/universal/-/universal-3.0.6.tgz",
++      "integrity": "sha512-MonS1kfkZdSEkLZI0pdR/TCx8ecxwRSFm7sORfwIkDI9UaIbHnk4Mgeqq+Ob9qDQRV8LZ9+hHCmimpA9BRcNxw==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@electron/asar": "^4.0.0",
++        "debug": "^4.3.1",
++        "plist": "^3.1.0"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
++    "node_modules/@electron/windows-sign": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmmirror.com/@electron/windows-sign/-/windows-sign-2.1.0.tgz",
++      "integrity": "sha512-hyRE175pWNxU3R0k7B7Zwm4KpSgK/Ql+7yqUPRfnYc9K06uVPJDLvXH6oXpl/RAKbLu0Y114xuH6BdjDhF/pKA==",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "debug": "^4.3.4",
++        "graceful-fs": "^4.2.11",
++        "postject": "^1.0.0-alpha.6"
++      },
++      "bin": {
++        "electron-windows-sign": "bin/electron-windows-sign.mjs"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/@emnapi/core": {
+       "version": "1.9.2",
+       "resolved": "https://registry.npmjs.org/@emnapi/core/-/core-1.9.2.tgz",
+@@ -1335,6 +1521,13 @@
+         "url": "https://github.com/sponsors/nzakas"
+       }
+     },
++    "node_modules/@isaacs/nonrecursive-glob-match": {
++      "version": "1.1.10",
++      "resolved": "https://registry.npmmirror.com/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.10.tgz",
++      "integrity": "sha512-pQMvZGBgtTvvolXXMI9LP5wlvBWgSXYV9tsjn46E7oh6+LSm+xKCLwBEGblk6XUlyjcbKd1m4khoIwaiMCXs+w==",
++      "dev": true,
++      "license": "BlueOak-1.0.0"
++    },
+     "node_modules/@joshwooding/vite-plugin-react-docgen-typescript": {
+       "version": "0.7.0",
+       "resolved": "https://registry.npmjs.org/@joshwooding/vite-plugin-react-docgen-typescript/-/vite-plugin-react-docgen-typescript-0.7.0.tgz",
+@@ -1698,6 +1891,29 @@
+         "yjs": ">=13.5.22"
+       }
+     },
++    "node_modules/@malept/cross-spawn-promise": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmmirror.com/@malept/cross-spawn-promise/-/cross-spawn-promise-2.0.0.tgz",
++      "integrity": "sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "individual",
++          "url": "https://github.com/sponsors/malept"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/subscription/pkg/npm-.malept-cross-spawn-promise?utm_medium=referral&utm_source=npm_fund"
++        }
++      ],
++      "license": "Apache-2.0",
++      "dependencies": {
++        "cross-spawn": "^7.0.1"
++      },
++      "engines": {
++        "node": ">= 12.13.0"
++      }
++    },
+     "node_modules/@mui/core-downloads-tracker": {
+       "version": "5.18.0",
+       "resolved": "https://registry.npmjs.org/@mui/core-downloads-tracker/-/core-downloads-tracker-5.18.0.tgz",
+@@ -3866,6 +4082,16 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/@xmldom/xmldom": {
++      "version": "0.9.12",
++      "resolved": "https://registry.npmmirror.com/@xmldom/xmldom/-/xmldom-0.9.12.tgz",
++      "integrity": "sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=14.6"
++      }
++    },
+     "node_modules/@xterm/addon-fit": {
+       "version": "0.11.0",
+       "resolved": "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz",
+@@ -4078,6 +4304,27 @@
+         "node": "18 || 20 || >=22"
+       }
+     },
++    "node_modules/base64-js": {
++      "version": "1.5.1",
++      "resolved": "https://registry.npmmirror.com/base64-js/-/base64-js-1.5.1.tgz",
++      "integrity": "sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT"
++    },
+     "node_modules/baseline-browser-mapping": {
+       "version": "2.11.35",
+       "resolved": "https://registry.npmjs.org/baseline-browser-mapping/-/baseline-browser-mapping-2.11.35.tgz",
+@@ -4101,9 +4348,9 @@
+       }
+     },
+     "node_modules/brace-expansion": {
+-      "version": "5.0.12",
+-      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz",
+-      "integrity": "sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ==",
++      "version": "5.1.6",
++      "resolved": "https://registry.npmmirror.com/brace-expansion/-/brace-expansion-5.1.6.tgz",
++      "integrity": "sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==",
+       "license": "MIT",
+       "dependencies": {
+         "balanced-match": "^4.0.2"
+@@ -5209,6 +5456,13 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/err-code": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmmirror.com/err-code/-/err-code-2.0.3.tgz",
++      "integrity": "sha512-2bmlRpNKBxT/CRmPOlyISQpNj+qSeYvcym/uT0Jx2bMOlKLtSy1ZmLuVxSEKKyor/N5yhvp/ZiG1oE3DEYMSFA==",
++      "dev": true,
++      "license": "MIT"
++    },
+     "node_modules/error-ex": {
+       "version": "1.3.4",
+       "resolved": "https://registry.npmjs.org/error-ex/-/error-ex-1.3.4.tgz",
+@@ -5603,6 +5857,35 @@
+         "node": ">= 10"
+       }
+     },
++    "node_modules/filename-reserved-regex": {
++      "version": "3.0.0",
++      "resolved": "https://registry.npmmirror.com/filename-reserved-regex/-/filename-reserved-regex-3.0.0.tgz",
++      "integrity": "sha512-hn4cQfU6GOT/7cFHXBqeBg2TbrMBgdD0kcjLhvSQYYwm3s4B6cjvBfb7nBALJLAXqmU5xajSa7X2NnUud/VCdw==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": "^12.20.0 || ^14.13.1 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/filenamify": {
++      "version": "6.0.0",
++      "resolved": "https://registry.npmmirror.com/filenamify/-/filenamify-6.0.0.tgz",
++      "integrity": "sha512-vqIlNogKeyD3yzrm0yhRMQg8hOVwYcYRfjEoODd49iCprMn4HL85gK3HcykQE53EPIpX3HcAbGA5ELQv216dAQ==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "filename-reserved-regex": "^3.0.0"
++      },
++      "engines": {
++        "node": ">=16"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
+     "node_modules/find-root": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/find-root/-/find-root-1.1.0.tgz",
+@@ -5645,6 +5928,19 @@
+       "dev": true,
+       "license": "ISC"
+     },
++    "node_modules/flora-colossus": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmmirror.com/flora-colossus/-/flora-colossus-3.0.2.tgz",
++      "integrity": "sha512-Jk78K/Tzt6saxQPGChlJw69xuFGpWyTSAS8EdU0h/FyXwD2K46yNOXmo6nRHcZ9ooekyBAzMkwmiGNt7wOC5zg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.1"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/font-face-observer": {
+       "version": "1.0.0",
+       "resolved": "https://registry.npmjs.org/font-face-observer/-/font-face-observer-1.0.0.tgz",
+@@ -5707,6 +6003,20 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/galactus": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmmirror.com/galactus/-/galactus-2.0.2.tgz",
++      "integrity": "sha512-HmKyTFGomdAchz4umx8MwBnrnfFmdpwiTyGA4ZOF7rya2Lmgbc9qate4yweInL+0gUBVImhaz12SBGpW3SY4Yg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.1",
++        "flora-colossus": "^3.0.2"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/generator-function": {
+       "version": "2.0.1",
+       "resolved": "https://registry.npmjs.org/generator-function/-/generator-function-2.0.1.tgz",
+@@ -6269,6 +6579,19 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/isbinaryfile": {
++      "version": "4.0.10",
++      "resolved": "https://registry.npmmirror.com/isbinaryfile/-/isbinaryfile-4.0.10.tgz",
++      "integrity": "sha512-iHrqe5shvBUcFbmZq9zOQHBoeOhZJu6RQGrDpBgenUm/Am+F3JM2MgQj+rK3Z601fzrL5gLZWtAPH2OBaSVcyw==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 8.0.0"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/gjtorikian/"
++      }
++    },
+     "node_modules/isexe": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+@@ -6366,6 +6689,19 @@
+         "node": "*"
+       }
+     },
++    "node_modules/junk": {
++      "version": "4.0.1",
++      "resolved": "https://registry.npmmirror.com/junk/-/junk-4.0.1.tgz",
++      "integrity": "sha512-Qush0uP+G8ZScpGMZvHUiRfI0YBWuB3gVBYlI0v0vvOJt5FLicco+IkP0a50LqTTQhmts/m6tP5SWE+USyIvcQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=12.20"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
+     "node_modules/kekule": {
+       "version": "1.0.4",
+       "resolved": "https://registry.npmjs.org/kekule/-/kekule-1.0.4.tgz",
+@@ -7727,6 +8063,21 @@
+         "node": ">= 14.16"
+       }
+     },
++    "node_modules/pe-library": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmmirror.com/pe-library/-/pe-library-1.0.1.tgz",
++      "integrity": "sha512-nh39Mo1eGWmZS7y+mK/dQIqg7S1lp38DpRxkyoHf0ZcUs/HDc+yyTjuOtTvSMZHmfSLuSQaX945u05Y2Q6UWZg==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=14",
++        "npm": ">=7"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/jet2jet"
++      }
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -7775,6 +8126,21 @@
+         "node": ">=20"
+       }
+     },
++    "node_modules/plist": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmmirror.com/plist/-/plist-3.1.1.tgz",
++      "integrity": "sha512-ZIfcLJC+7E7FBFnDxm9MPmt7D+DidyQ26lewieO75AdhA2ayMtsJSES0iWzqJQbcVRSrTufQoy0DR94xHue0oA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@xmldom/xmldom": "^0.9.10",
++        "base64-js": "^1.5.1",
++        "xmlbuilder": "^15.1.1"
++      },
++      "engines": {
++        "node": ">=10.4.0"
++      }
++    },
+     "node_modules/possible-typed-array-names": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/possible-typed-array-names/-/possible-typed-array-names-1.1.0.tgz",
+@@ -7813,6 +8179,32 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/postject": {
++      "version": "1.0.0-alpha.6",
++      "resolved": "https://registry.npmmirror.com/postject/-/postject-1.0.0-alpha.6.tgz",
++      "integrity": "sha512-b9Eb8h2eVqNE8edvKdwqkrY6O7kAwmI8kcnBv1NScolYJbo59XUF0noFq+lxbC1yN20bmC0WBEbDC5H/7ASb0A==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "commander": "^9.4.0"
++      },
++      "bin": {
++        "postject": "dist/cli.js"
++      },
++      "engines": {
++        "node": ">=14.0.0"
++      }
++    },
++    "node_modules/postject/node_modules/commander": {
++      "version": "9.5.0",
++      "resolved": "https://registry.npmmirror.com/commander/-/commander-9.5.0.tgz",
++      "integrity": "sha512-KRs7WVDKg86PWiuAqhDrAQnTXZKraVcCc6vFdL14qrZ/DcWwuRo7VoiYXalXO7S5GKpqYiVEwCbgFDfxNHKJBQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": "^12.20.0 || >=14"
++      }
++    },
+     "node_modules/prelude-ls": {
+       "version": "1.2.1",
+       "resolved": "https://registry.npmjs.org/prelude-ls/-/prelude-ls-1.2.1.tgz",
+@@ -7912,6 +8304,20 @@
+         "asap": "~1.0.0"
+       }
+     },
++    "node_modules/promise-retry": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmmirror.com/promise-retry/-/promise-retry-2.0.1.tgz",
++      "integrity": "sha512-y+WKFlBR8BGXnsNlIHFGPZmyDf3DFMoLhaflAnyZgV6rG6xu+JwesTo2Q9R6XwYmtmwAFCkAk3e35jEdoeh/3g==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "err-code": "^2.0.2",
++        "retry": "^0.12.0"
++      },
++      "engines": {
++        "node": ">=10"
++      }
++    },
+     "node_modules/prop-types": {
+       "version": "15.8.1",
+       "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.8.1.tgz",
+@@ -8302,6 +8708,24 @@
+         "node": ">=0.10.0"
+       }
+     },
++    "node_modules/resedit": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmmirror.com/resedit/-/resedit-2.0.3.tgz",
++      "integrity": "sha512-oTeemxwoMuxxTYxXUwjkrOPfngTQehlv0/HoYFNkB4uzsP1Un1A9nI8JQKGOFkxpqkC7qkMs0lUsGrvUlbLNUA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "pe-library": "^1.0.1"
++      },
++      "engines": {
++        "node": ">=14",
++        "npm": ">=7"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/jet2jet"
++      }
++    },
+     "node_modules/reselect": {
+       "version": "4.1.8",
+       "resolved": "https://registry.npmjs.org/reselect/-/reselect-4.1.8.tgz",
+@@ -8360,6 +8784,16 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/retry": {
++      "version": "0.12.0",
++      "resolved": "https://registry.npmmirror.com/retry/-/retry-0.12.0.tgz",
++      "integrity": "sha512-9LkiTwjUh6rT555DtE9rTX+BKByPfrMzEAtnlEtdEwr3Nkffwiihqe2bWADg+OQRjt9gl6ICdmB/ZFDCGAtSow==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 4"
++      }
++    },
+     "node_modules/robust-predicates": {
+       "version": "3.0.3",
+       "resolved": "https://registry.npmjs.org/robust-predicates/-/robust-predicates-3.0.3.tgz",
+@@ -9392,6 +9826,16 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/xmlbuilder": {
++      "version": "15.1.1",
++      "resolved": "https://registry.npmmirror.com/xmlbuilder/-/xmlbuilder-15.1.1.tgz",
++      "integrity": "sha512-yMqGBqtXyeN1e3TGYvgNgDVZ3j84W4cwkOXQswghol6APgZWaff9lnbvN7MHYJOiXsvGPXtjTYJEiC9J2wv9Eg==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8.0"
++      }
++    },
+     "node_modules/y18n": {
+       "version": "5.0.8",
+       "resolved": "https://registry.npmjs.org/y18n/-/y18n-5.0.8.tgz",
+diff --git a/package.json b/package.json
+index f94c5eb..06fc789 100644
+--- a/package.json
++++ b/package.json
+@@ -16,7 +16,9 @@
+     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+     "prepare:desktop": "node node_modules/electron/install.js",
+     "desktop:start": "node scripts/desktop-start.mjs",
+-    "desktop:dev": "node scripts/desktop-dev.mjs"
++    "desktop:dev": "node scripts/desktop-dev.mjs",
++    "build:mac": "node scripts/mac/build-macos-app.mjs",
++    "test:mac": "node --test scripts/mac/*.test.mjs"
+   },
+   "dependencies": {
+     "@xterm/addon-fit": "0.11.0",
+@@ -28,8 +30,8 @@
+     "ketcher-core": "3.18.0",
+     "ketcher-react": "3.18.0",
+     "ketcher-standalone": "3.18.0",
+-    "mdast-util-from-markdown": "0.8.5",
+     "lucide-react": "1.52.0",
++    "mdast-util-from-markdown": "0.8.5",
+     "node-pty": "1.1.0",
+     "react": "19.3.0",
+     "react-dom": "19.3.0",
+@@ -40,6 +42,7 @@
+     "@babel/generator": "7.29.12",
+     "@babel/parser": "7.29.12",
+     "@babel/traverse": "7.29.12",
++    "@electron/packager": "^20.3.1",
+     "@playwright/test": "1.63.0",
+     "@storybook/react-vite": "10.6.6",
+     "@types/node": "26.6.4",
+diff --git a/scripts/mac/build-macos-app.mjs b/scripts/mac/build-macos-app.mjs
+new file mode 100644
+index 0000000..36b3e6a
+--- /dev/null
++++ b/scripts/mac/build-macos-app.mjs
+@@ -0,0 +1,233 @@
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++import { packager } from '@electron/packager';
++
++const scriptDir = path.dirname(fileURLToPath(import.meta.url));
++const root = path.resolve(scriptDir, '..', '..');
++const metadata = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
++
++function log(message) {
++  console.log(`[build-macos-app] ${message}`);
++}
++
++function run(command, args, options = {}) {
++  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', ...options });
++  if (result.error) throw result.error;
++  if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited with ${result.status}`);
++  return result;
++}
++
++const node24Bin = path.join(root, '.local/macos-cache/node24/bin');
++if (fs.existsSync(path.join(node24Bin, 'node'))) {
++  process.env.PATH = `${node24Bin}${path.delimiter}${process.env.PATH || ''}`;
++}
++
++const macBuildDir = path.join(root, '.local/mac-build');
++const packagerOutDir = path.join(macBuildDir, 'packager-out');
++const iconsetDir = path.join(macBuildDir, 'icon.iconset');
++const icnsPath = path.join(macBuildDir, 'icon.icns');
++const entitlementsPath = path.join(macBuildDir, 'entitlements.plist');
++const releaseDir = path.join(root, 'release/mac-arm64');
++const finalAppDir = path.join(releaseDir, 'Ester Studio.app');
++const finalZipPath = path.join(releaseDir, `Ester-Studio-v${metadata.version}-kmac.1-mac-arm64.zip`);
++const finalDmgPath = path.join(releaseDir, `Ester-Studio-v${metadata.version}-kmac.1-mac-arm64.dmg`);
++const pythonSource = path.join(root, '.local/macos-cache/python-runtime');
++
++const EXCLUDED_TOP_LEVEL = new Set([
++  '.git', '.local', '.cache', 'release', 'build', 'docs', 'portal', 'third-party',
++]);
++
++async function main() {
++  const startedAt = Date.now();
++  fs.mkdirSync(macBuildDir, { recursive: true });
++
++  log('Building frontend and desktop runtime assets');
++  run('npm', ['run', 'build']);
++
++  log('Preparing bundled Python runtime');
++  run(process.execPath, [path.join(scriptDir, 'prepare-python-runtime.mjs')]);
++
++  log('Generating macOS .icns icon');
++  fs.rmSync(iconsetDir, { recursive: true, force: true });
++  fs.mkdirSync(iconsetDir, { recursive: true });
++  const iconSource = path.join(root, 'public/brand-icon.png');
++  const iconSizes = [
++    [16, 'icon_16x16.png'], [32, 'icon_16x16@2x.png'],
++    [32, 'icon_32x32.png'], [64, 'icon_32x32@2x.png'],
++    [128, 'icon_128x128.png'], [256, 'icon_128x128@2x.png'],
++    [256, 'icon_256x256.png'], [512, 'icon_256x256@2x.png'],
++    [512, 'icon_512x512.png'], [1024, 'icon_512x512@2x.png'],
++  ];
++  for (const [size, name] of iconSizes) {
++    run('sips', ['-z', String(size), String(size), iconSource, '--out', path.join(iconsetDir, name)], { stdio: 'ignore' });
++  }
++  run('iconutil', ['-c', 'icns', iconsetDir, '-o', icnsPath]);
++
++  fs.writeFileSync(entitlementsPath, `<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++  <key>com.apple.security.cs.allow-jit</key><true/>
++  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
++  <key>com.apple.security.cs.disable-library-validation</key><true/>
++  <key>com.apple.security.cs.disable-executable-page-protection</key><true/>
++  <key>com.apple.security.cs.allow-dyld-environment-variables</key><true/>
++</dict>
++</plist>
++`);
++
++  const electronZipName = `electron-v${metadata.devDependencies.electron}-darwin-arm64.zip`;
++  const electronZipDir = path.join(macBuildDir, 'electron-zip');
++  const localElectronZip = path.join(electronZipDir, electronZipName);
++  fs.mkdirSync(electronZipDir, { recursive: true });
++  if (!fs.existsSync(localElectronZip)) {
++    const cacheRoot = path.join(os.homedir(), 'Library/Caches/electron');
++    const cached = fs.existsSync(cacheRoot)
++      ? fs.readdirSync(cacheRoot).map(d => path.join(cacheRoot, d, electronZipName)).find(p => fs.existsSync(p))
++      : undefined;
++    if (cached) fs.copyFileSync(cached, localElectronZip);
++    else run('curl', ['-L', '--fail', '--retry', '3', '-o', localElectronZip, `https://npmmirror.com/mirrors/electron/${metadata.devDependencies.electron}/${electronZipName}`]);
++  }
++
++  log('Running @electron/packager (darwin arm64)');
++  const appPaths = await packager({
++    dir: root,
++    out: packagerOutDir,
++    name: 'Ester Studio',
++    productName: 'Ester Studio',
++    executableName: 'Ester Studio',
++    platform: 'darwin',
++    arch: 'arm64',
++    electronVersion: metadata.devDependencies.electron,
++    appBundleId: 'studio.ester.desktop',
++    icon: icnsPath,
++    extendInfo: {
++      CFBundleDocumentTypes: [
++        { CFBundleTypeName: 'Ester Studio Project', CFBundleTypeRole: 'Editor', LSItemContentTypes: ['studio.ester.project'] },
++        { CFBundleTypeName: 'Ester Studio Legacy Project', CFBundleTypeRole: 'Viewer', LSItemContentTypes: ['studio.ester.legacy-project'] },
++      ],
++      UTExportedTypeDeclarations: [
++        {
++          UTTypeIdentifier: 'studio.ester.project', UTTypeDescription: 'Ester Studio Project',
++          UTTypeConformsTo: ['public.data'],
++          UTTypeTagSpecification: { 'public.filename-extension': ['es'] },
++        },
++        {
++          UTTypeIdentifier: 'studio.ester.legacy-project', UTTypeDescription: 'Ester Studio Legacy Project',
++          UTTypeConformsTo: ['public.data'],
++          UTTypeTagSpecification: { 'public.filename-extension': ['sy'] },
++        },
++      ],
++    },
++    asar: false,
++    prune: true,
++    overwrite: true,
++    derefSymlinks: false,
++    electronZipDir,
++    ignore(file) {
++      if (!file) return false;
++      const firstSegment = file.replace(/\\/g, '/').split('/').filter(Boolean)[0];
++      return EXCLUDED_TOP_LEVEL.has(firstSegment);
++    },
++  });
++
++  const packedDir = appPaths[0];
++  const appBundle = path.join(packedDir, 'Ester Studio.app');
++  const contentsDir = path.join(appBundle, 'Contents');
++  const resourcesDir = path.join(contentsDir, 'Resources');
++
++  log('Bundling Python runtime and licenses into Resources');
++  const bundledPython = path.join(resourcesDir, 'chemistry-python');
++  fs.rmSync(bundledPython, { recursive: true, force: true });
++  run('ditto', [pythonSource, bundledPython]);
++  run('ditto', [icnsPath, path.join(resourcesDir, 'electron.icns')]);
++  run('ditto', [path.join(root, 'LICENSE.txt'), path.join(resourcesDir, 'LICENSE.txt')]);
++  const removedPyc = (dir => {
++    let count = 0;
++    const stack = [dir];
++    while (stack.length) {
++      const current = stack.pop();
++      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++        const full = path.join(current, entry.name);
++        if (entry.isDirectory()) stack.push(full);
++        else if (entry.isFile() && entry.name.endsWith('.pyc')) { fs.rmSync(full, { force: true }); count += 1; }
++      }
++    }
++    const dirs = [];
++    const dstack = [dir];
++    while (dstack.length) {
++      const current = dstack.pop();
++      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++        if (entry.isDirectory()) { dstack.push(path.join(current, entry.name)); if (entry.name === '__pycache__') dirs.push(path.join(current, entry.name)); }
++      }
++    }
++    for (const d of dirs.sort((a, b) => b.length - a.length)) fs.rmSync(d, { recursive: true, force: true });
++    return count;
++  })(bundledPython);
++  log(`Removed ${removedPyc} cached .pyc files from bundled Python to avoid local path leakage`);
++  run('ditto', [path.join(root, 'licenses'), path.join(resourcesDir, 'licenses')]);
++  const xattrResult = spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundle], { cwd: root, stdio: 'ignore' });
++  if (xattrResult.status !== 0) log('Note: xattr quarantine cleanup returned non-zero; continuing');
++
++  log('Inside-out ad-hoc signing in a non-FileProvider staging directory');
++  const signStaging = fs.mkdtempSync('/private/tmp/ester-mac-sign-');
++  const stagedApp = path.join(signStaging, 'Ester Studio.app');
++  run('ditto', [appBundle, stagedApp]);
++  run('/usr/bin/python3', [path.join(scriptDir, 'sign-macos-app.py'), stagedApp, entitlementsPath]);
++
++  fs.mkdirSync(releaseDir, { recursive: true });
++  fs.rmSync(finalAppDir, { recursive: true, force: true });
++  fs.rmSync(finalZipPath, { force: true });
++  fs.rmSync(finalDmgPath, { force: true });
++  run('ditto', [stagedApp, finalAppDir]);
++  run('codesign', ['--verify', '--deep', '--strict', finalAppDir]);
++  run('ditto', ['-c', '-k', '--norsrc', '--keepParent', finalAppDir, finalZipPath]);
++  fs.rmSync(signStaging, { recursive: true, force: true });
++
++  log('Building .dmg installer image with /Applications symlink and install notes');
++  const dmgStage = path.join(macBuildDir, 'dmg-staging');
++  fs.rmSync(dmgStage, { recursive: true, force: true });
++  fs.mkdirSync(dmgStage, { recursive: true });
++  run('ditto', [finalAppDir, path.join(dmgStage, 'Ester Studio.app')]);
++  fs.symlinkSync('/Applications', path.join(dmgStage, 'Applications'));
++  fs.writeFileSync(path.join(dmgStage, '安装说明.txt'), `Ester Studio v2.2.7（macOS arm64）安装说明
++============================================================
++
++【非官方修改版声明（遵循 LICENSE.txt 第七条）】
++- 本软件是 Ester Studio 的非官方修改版（Unofficial Modified Version），基于官方 v2.2.7 源码修改，未获得原作者审核、科学验证、支持或商业认可。
++- 修改者：GitHub @KevinLu0713（https://github.com/KevinLu0713）
++- 修改版本：v2.2.7-kmac.1（基线版本：v2.2.7）
++- 对应源码与说明：https://github.com/KevinLu0713/Ester-Studio-Mac
++- 原作者：Zixuan Zhang（官方仓库 https://github.com/Ahey1/Ester-Studio ，联系邮箱 ddwz@sciyue.cn）
++- 社区致谢：macOS 移植思路参考了社区贡献者 mcardZH 的 Lactone Studio（https://github.com/mcardZH/Lactone-Studio ）。本版本与 Lactone Studio 相互独立。
++
++【安装方法】
++1. 将本镜像中的 “Ester Studio.app” 拖入旁边的 Applications 文件夹。
++2. 首次启动如遇 macOS 安全提示，请右键点击 App 选择“打开”；若仍被拦截，可在终端运行：
++   xattr -cr "/Applications/Ester Studio.app"
++3. 首次启动请阅读许可协议，并在“计算资源”弹窗点击“应用计算资源”。
++
++【功能范围】
++- 支持：Apple Silicon (arm64) 本地界面与项目管理、RDKit 3D 建模与成键识别、基础晶体建模、结果文件导入与可视化、SSH / SSH+Slurm 提交远程 Linux 服务器计算。
++- 不支持（本版未适配）：本地 Windows 锁定的 PES/神经网络势、官方 win-x64 xTB、OCR 图片识别。本地计算请在远程 Linux 服务器完成。
++
++【许可与引用】
++本修改版沿用原版 LICENSE.txt（免费、非商业分发、修改版需同许可并公开对应源码）。发表论文时请按许可第八条引用原版 Ester Studio（Zixuan Zhang），也可注明使用了本社区 macOS 修改版。
++`, 'utf8');
++  run('hdiutil', ['create', '-volname', 'Ester Studio', '-srcfolder', dmgStage, '-ov', '-format', 'UDZO', finalDmgPath]);
++  run('codesign', ['--force', '--sign', '-', finalDmgPath]);
++  fs.rmSync(dmgStage, { recursive: true, force: true });
++
++  log(`DONE in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
++  log(`App: ${finalAppDir}`);
++  log(`Zip: ${finalZipPath}`);
++  log(`DMG: ${finalDmgPath}`);
++}
++
++main().catch(error => {
++  console.error(`[build-macos-app] FAILED: ${error.stack || error.message}`);
++  process.exit(1);
++});
+diff --git a/scripts/mac/prepare-python-runtime.mjs b/scripts/mac/prepare-python-runtime.mjs
+new file mode 100644
+index 0000000..e953e49
+--- /dev/null
++++ b/scripts/mac/prepare-python-runtime.mjs
+@@ -0,0 +1,407 @@
++#!/usr/bin/env node
++import fs from 'node:fs';
++import path from 'node:path';
++import crypto from 'node:crypto';
++import { spawnSync, execFileSync, execFile } from 'node:child_process';
++import { promisify } from 'node:util';
++import { fileURLToPath } from 'node:url';
++
++const execFileAsync = promisify(execFile);
++
++const scriptDir = path.dirname(fileURLToPath(import.meta.url));
++const repoRoot = path.resolve(scriptDir, '..', '..');
++const cacheDir = path.join(repoRoot, '.local', 'macos-cache');
++const downloadDir = path.join(cacheDir, 'downloads');
++const defaultOutput = path.join(cacheDir, 'python-runtime');
++const lockJsonPath = path.join(scriptDir, 'python-runtime.lock.json');
++const requirementsPath = path.join(scriptDir, 'python-requirements-macos-arm64.txt');
++const readyFileName = '.ester-mac-runtime-ready.json';
++const defaultPackages = ['numpy', 'scipy', 'rdkit', 'ase', 'spglib'];
++const defaultPipIndex = 'https://pypi.tuna.tsinghua.edu.cn/simple';
++const pipIndexFallbacks = [
++  defaultPipIndex,
++  'https://mirrors.aliyun.com/pypi/simple/',
++  'https://pypi.org/simple',
++];
++
++function log(message) {
++  console.log(`[prepare-python-runtime] ${message}`);
++}
++
++function sha256File(filePath) {
++  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
++}
++
++function parseArgs(argv) {
++  const options = { output: defaultOutput, mirror: null, pipIndexUrl: null };
++  for (let i = 0; i < argv.length; i += 1) {
++    const arg = argv[i];
++    if (arg === '--output') {
++      if (!argv[i + 1]) throw new Error('--output requires a path argument');
++      options.output = path.resolve(argv[++i]);
++    } else if (arg === '--mirror') {
++      if (!argv[i + 1]) throw new Error('--mirror requires a URL argument');
++      options.mirror = argv[++i];
++    } else if (arg === '--pip-index-url') {
++      if (!argv[i + 1]) throw new Error('--pip-index-url requires a URL argument');
++      options.pipIndexUrl = argv[++i];
++    } else if (arg === '--help' || arg === '-h') {
++      console.log('Usage: node scripts/mac/prepare-python-runtime.mjs [--output <abs-dir>] [--mirror <url-prefix-or-{url}-template>] [--pip-index-url <url>]');
++      process.exit(0);
++    } else {
++      throw new Error(`Unknown argument: ${arg}`);
++    }
++  }
++  return options;
++}
++
++function mirrorUrl(mirror, url) {
++  if (!mirror || mirror === 'direct') return url;
++  if (mirror.includes('{url}')) return mirror.replaceAll('{url}', url);
++  if (mirror.startsWith('https://') || mirror.startsWith('http://')) {
++    if (mirror.includes('github.com/') && mirror.endsWith('.tar.gz')) return mirror;
++    return `${mirror.replace(/\/+$/, '')}/${url}`;
++  }
++  return mirror;
++}
++
++function resolveGhfastArgs() {
++  try {
++    const out = execFileSync('dig', ['+short', '+time=3', '+tries=1', 'ghfast.top', '@223.5.5.5'], {
++      encoding: 'utf8',
++      stdio: ['ignore', 'pipe', 'ignore'],
++    }).trim();
++    const ip = out.split('\n').map((s) => s.trim()).find((s) => /^\d+\.\d+\.\d+\.\d+$/.test(s));
++    if (ip) return ['--resolve', `ghfast.top:443:${ip}`];
++  } catch {
++    // Ignore dig failures; caller will skip ghfast.top if DNS is broken.
++  }
++  return null;
++}
++
++function curlCommonArgs(extraResolve) {
++  return [
++    '--http1.1', '-fSL', '--connect-timeout', '8', '--max-time', '45',
++    '--speed-limit', '2048', '--speed-time', '15',
++    '--silent', '--show-error',
++    ...(extraResolve || []),
++  ];
++}
++
++async function downloadRange(url, start, end, destPath, extraResolve) {
++  const expected = end - start + 1;
++  if (fs.existsSync(destPath) && fs.statSync(destPath).size === expected) return;
++  const partTmp = `${destPath}.partial-${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
++  fs.rmSync(partTmp, { force: true });
++  try {
++    await execFileAsync('curl', [
++      ...curlCommonArgs(extraResolve),
++      '-r', `${start}-${end}`, '-o', partTmp, url,
++    ], { maxBuffer: 4 * 1024 * 1024 });
++    if (!fs.existsSync(partTmp) || fs.statSync(partTmp).size !== expected) {
++      throw new Error(`Range ${start}-${end} size mismatch for ${url}`);
++    }
++    try {
++      fs.renameSync(partTmp, destPath);
++    } catch (renameError) {
++      if (!fs.existsSync(destPath) || fs.statSync(destPath).size !== expected) throw renameError;
++    }
++  } finally {
++    fs.rmSync(partTmp, { force: true });
++  }
++}
++
++async function downloadPool(pool, tarballPath, lock) {
++  const partsDir = `${tarballPath}.parts`;
++  fs.mkdirSync(partsDir, { recursive: true });
++  for (const stale of fs.readdirSync(partsDir)) {
++    if (stale.includes('.partial-')) fs.rmSync(path.join(partsDir, stale), { force: true });
++  }
++  const chunkSize = 512 * 1024;
++  const tasks = [];
++  for (let offset = 0, i = 0; offset < lock.bytes; offset += chunkSize, i += 1) {
++    const start = offset;
++    const end = Math.min(lock.bytes - 1, offset + chunkSize - 1);
++    const partPath = path.join(partsDir, `part-${String(i).padStart(3, '0')}`);
++    tasks.push({ start, end, partPath, index: i });
++  }
++
++  let cursor = 0;
++  let completed = 0;
++  let lastLogged = -1;
++  const failedTasks = [];
++  const concurrency = 24;
++  const workers = Array.from({ length: concurrency }, async (_, workerId) => {
++    while (cursor < tasks.length) {
++      const task = tasks[cursor++];
++      const expected = task.end - task.start + 1;
++      if (fs.existsSync(task.partPath) && fs.statSync(task.partPath).size === expected) {
++        completed += 1;
++        continue;
++      }
++      let lastError;
++      const maxAttempts = Math.max(8, pool.length * 2);
++      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
++        const candidate = pool[(task.index + attempt * 3 + workerId) % pool.length];
++        try {
++          await downloadRange(candidate.url, task.start, task.end, task.partPath, candidate.extraResolve);
++          lastError = null;
++          break;
++        } catch (error) {
++          lastError = error;
++        }
++      }
++      if (lastError) {
++        failedTasks.push(`chunk ${task.index}: ${lastError.message}`);
++        continue;
++      }
++      completed += 1;
++      const pct = Math.floor((completed / tasks.length) * 100);
++      if (pct >= lastLogged + 10) {
++        lastLogged = pct - (pct % 10);
++        log(`Download progress: ${completed}/${tasks.length} chunks (${pct}%)`);
++      }
++    }
++  });
++  await Promise.all(workers);
++  if (failedTasks.length > 0) {
++    throw new Error(`${failedTasks.length} chunks failed after retries (first: ${failedTasks[0]}); completed parts kept for resume`);
++  }
++
++  const tmpTarball = `${tarballPath}.assembling`;
++  const outFd = fs.openSync(tmpTarball, 'w');
++  try {
++    for (const task of tasks) {
++      const data = fs.readFileSync(task.partPath);
++      fs.writeSync(outFd, data);
++    }
++  } finally {
++    fs.closeSync(outFd);
++  }
++  fs.renameSync(tmpTarball, tarballPath);
++  fs.rmSync(partsDir, { recursive: true, force: true });
++}
++
++async function ensureTarball(lock, mirrorOption) {
++  fs.mkdirSync(downloadDir, { recursive: true });
++  const tarballPath = path.join(downloadDir, lock.asset);
++  if (fs.existsSync(tarballPath)) {
++    const size = fs.statSync(tarballPath).size;
++    if (size === lock.bytes && sha256File(tarballPath) === lock.sha256) {
++      log(`Reusing verified cached archive: ${tarballPath}`);
++      return tarballPath;
++    }
++    log('Cached archive failed size/SHA-256 check; removing and re-downloading.');
++    fs.rmSync(tarballPath, { force: true });
++  }
++
++  const ghfastResolve = resolveGhfastArgs();
++  const mirrorList = lock.mirrors || ['https://ghproxy.vip/'];
++  const vipEntry = { url: mirrorUrl('https://ghproxy.vip/', lock.url), extraResolve: null };
++  const netEntry = { url: mirrorUrl('https://ghproxy.net/', lock.url), extraResolve: null };
++  const ghfastEntry = ghfastResolve
++    ? { url: mirrorUrl('https://ghfast.top/', lock.url), extraResolve: ghfastResolve }
++    : null;
++  if (!ghfastEntry) log('Skipping ghfast.top mirror because DNS lookup returned no A record.');
++  const directEntries = [
++    { url: lock.url, extraResolve: null },
++    ...['140.82.113.3', '140.82.114.3', '20.247.166.64'].map((ip) => ({
++      url: lock.url,
++      extraResolve: ['--resolve', `github.com:443:${ip}`],
++    })),
++  ];
++  const extraMirrors = mirrorList
++    .filter((m) => !m.includes('ghfast.top') && !m.includes('ghproxy.vip') && !m.includes('ghproxy.net'))
++    .map((m) => ({ url: mirrorUrl(m, lock.url), extraResolve: null }));
++  const customEntry = mirrorOption ? [{ url: mirrorUrl(mirrorOption, lock.url), extraResolve: null }] : null;
++
++  const roundPools = customEntry ? [
++    [...customEntry, vipEntry, vipEntry, netEntry],
++    [...customEntry, netEntry, vipEntry],
++    [...customEntry, ...directEntries, vipEntry],
++  ] : [
++    [vipEntry, vipEntry, vipEntry, vipEntry, netEntry, ...extraMirrors],
++    [netEntry, vipEntry, ...(ghfastEntry ? [ghfastEntry] : []), ...extraMirrors],
++    [...directEntries, vipEntry, netEntry, ...(ghfastEntry ? [ghfastEntry] : [])],
++  ];
++
++  const errors = [];
++  for (let round = 1; round <= 3; round += 1) {
++    const sources = roundPools[round - 1];
++    try {
++      log(`Archive download round ${round}/3 (pool hosts: ${[...new Set(sources.map((s) => new URL(s.url).host))].join(', ')})`);
++      await downloadPool(sources, tarballPath, lock);
++      if (fs.statSync(tarballPath).size !== lock.bytes) {
++        throw new Error(`Downloaded size ${fs.statSync(tarballPath).size} != expected ${lock.bytes}`);
++      }
++      const digest = sha256File(tarballPath);
++      if (digest !== lock.sha256) {
++        fs.rmSync(tarballPath, { force: true });
++        throw new Error(`SHA-256 mismatch: got ${digest}, expected ${lock.sha256}`);
++      }
++      log(`Archive verified (SHA-256 ${digest}).`);
++      return tarballPath;
++    } catch (error) {
++      errors.push(`Round ${round}: ${error.message}`);
++      console.error(`[prepare-python-runtime] Download round ${round} failed: ${error.message}`);
++      fs.rmSync(tarballPath, { force: true });
++    }
++  }
++  throw new Error(`Archive download failed after 3 rounds:\n${errors.join('\n')}`);
++}
++
++function extractAtomically(tarballPath, output) {
++  fs.mkdirSync(cacheDir, { recursive: true });
++  const tmpDir = path.join(cacheDir, `python-runtime.tmp-${process.pid}-${Date.now()}`);
++  fs.mkdirSync(tmpDir, { recursive: true });
++  try {
++    log(`Extracting archive to ${tmpDir}`);
++    execFileSync('tar', ['-xzf', tarballPath, '-C', tmpDir], { stdio: ['ignore', 'inherit', 'inherit'] });
++    let sourceRoot = path.join(tmpDir, 'python');
++    if (!fs.existsSync(path.join(sourceRoot, 'bin', 'python3'))) {
++      if (fs.existsSync(path.join(tmpDir, 'bin', 'python3'))) {
++        sourceRoot = tmpDir;
++      } else {
++        const candidate = fs.readdirSync(tmpDir, { withFileTypes: true })
++          .filter((d) => d.isDirectory())
++          .map((d) => path.join(tmpDir, d.name))
++          .find((dir) => fs.existsSync(path.join(dir, 'bin', 'python3')));
++        if (!candidate) throw new Error(`Could not locate bin/python3 inside extracted archive under ${tmpDir}`);
++        sourceRoot = candidate;
++      }
++    }
++
++    const backupPath = `${output}.previous-${process.pid}`;
++    fs.rmSync(backupPath, { recursive: true, force: true });
++    const hadPrevious = fs.existsSync(output);
++    if (hadPrevious) fs.renameSync(output, backupPath);
++    try {
++      try {
++        fs.renameSync(sourceRoot, output);
++      } catch (error) {
++        if (error.code !== 'EXDEV') throw error;
++        fs.cpSync(sourceRoot, output, { recursive: true });
++      }
++    } catch (error) {
++      if (hadPrevious && !fs.existsSync(output)) fs.renameSync(backupPath, output);
++      throw error;
++    }
++    fs.rmSync(backupPath, { recursive: true, force: true });
++  } finally {
++    fs.rmSync(tmpDir, { recursive: true, force: true });
++  }
++}
++
++function runChecked(cmd, args, options = {}) {
++  const result = spawnSync(cmd, args, {
++    encoding: 'utf8',
++    stdio: options.capture ? 'pipe' : 'inherit',
++    env: options.env || process.env,
++  });
++  if (result.error || result.status !== 0) {
++    const detail = options.capture ? `\nstdout: ${result.stdout}\nstderr: ${result.stderr}` : '';
++    throw new Error(`Command failed (${result.status ?? result.error?.message}): ${cmd} ${args.join(' ')}${detail}`);
++  }
++  return result;
++}
++
++function pipIndexCandidates(preferred) {
++  const list = [preferred || process.env.PIP_INDEX_URL || defaultPipIndex, ...pipIndexFallbacks];
++  return [...new Set(list.filter(Boolean))];
++}
++
++function installDependencies(pythonBin, pipIndexOption) {
++  const baseEnv = {
++    ...process.env,
++    PYTHONNOUSERSITE: '1',
++    PIP_DISABLE_PIP_VERSION_CHECK: '1',
++  };
++  const pipCheck = spawnSync(pythonBin, ['-m', 'pip', '--version'], { stdio: 'ignore', env: baseEnv });
++  if (pipCheck.status !== 0) {
++    log('pip module missing in runtime; bootstrapping with ensurepip.');
++    runChecked(pythonBin, ['-m', 'ensurepip', '--upgrade'], { env: baseEnv });
++  }
++
++  const hasLock = fs.existsSync(requirementsPath) && fs.readFileSync(requirementsPath, 'utf8')
++    .split('\n').some((line) => line.trim() && !line.trim().startsWith('#'));
++
++  const indexes = pipIndexCandidates(pipIndexOption);
++  let lastError = null;
++  for (let attempt = 1; attempt <= 3; attempt += 1) {
++    const indexUrl = indexes[Math.min(attempt - 1, indexes.length - 1)];
++    const args = ['-m', 'pip', 'install', '--no-cache-dir', '--index-url', indexUrl];
++    if (hasLock) {
++      args.push('-r', requirementsPath);
++      log(`Installing pinned dependencies from ${requirementsPath} (attempt ${attempt}/3, index ${indexUrl})`);
++    } else {
++      args.push(...defaultPackages);
++      log(`First install resolving packages ${defaultPackages.join(' ')} (attempt ${attempt}/3, index ${indexUrl})`);
++    }
++    const result = spawnSync(pythonBin, args, { env: baseEnv, stdio: 'inherit' });
++    if (result.status === 0) {
++      if (!hasLock) {
++        const freeze = runChecked(pythonBin, ['-m', 'pip', 'freeze'], { capture: true, env: baseEnv }).stdout;
++        const lines = freeze.split(/\r?\n/).map((l) => l.trim()).filter((l) => (
++          l && !l.startsWith('-e ') && !l.startsWith('-e\t') && !l.startsWith('-') && !l.includes('@ file:')
++        ));
++        fs.writeFileSync(requirementsPath, `${lines.join('\n')}\n`, 'utf8');
++        log(`Wrote ${lines.length} frozen requirements to ${requirementsPath}`);
++      }
++      return;
++    }
++    lastError = new Error(`pip install exited with status ${result.status}`);
++    console.error(`[prepare-python-runtime] pip install attempt ${attempt}/3 failed with index ${indexUrl}`);
++  }
++  throw lastError;
++}
++
++function isReady(output, requirementsSha) {
++  const pythonBin = path.join(output, 'bin', 'python3');
++  const readyPath = path.join(output, readyFileName);
++  if (!fs.existsSync(readyPath) || !fs.existsSync(pythonBin)) return false;
++  try {
++    fs.accessSync(pythonBin, fs.constants.X_OK);
++    const ready = JSON.parse(fs.readFileSync(readyPath, 'utf8'));
++    return Boolean(ready.runtimeSha256 && ready.requirementsSha256)
++      && ready.requirementsSha256 === requirementsSha
++      && ready.runtimeSha256 === JSON.parse(fs.readFileSync(lockJsonPath, 'utf8')).sha256;
++  } catch {
++    return false;
++  }
++}
++
++async function main() {
++  const options = parseArgs(process.argv.slice(2));
++  const lock = JSON.parse(fs.readFileSync(lockJsonPath, 'utf8'));
++  const requirementsSha = fs.existsSync(requirementsPath) ? sha256File(requirementsPath) : null;
++
++  if (requirementsSha && isReady(options.output, requirementsSha)) {
++    log(`Reusing existing ready runtime at ${options.output}`);
++    return;
++  }
++
++  log(`Preparing CPython ${lock.pythonVersion} (${lock.tag}) into ${options.output}`);
++  const tarballPath = await ensureTarball(lock, options.mirror);
++  extractAtomically(tarballPath, options.output);
++
++  const pythonBin = path.join(options.output, 'bin', 'python3');
++  installDependencies(pythonBin, options.pipIndexUrl);
++
++  const finalRequirementsSha = sha256File(requirementsPath);
++  const versionOutput = runChecked(pythonBin, ['--version'], { capture: true }).stdout.trim();
++  const readyMarker = {
++    runtimeSha256: lock.sha256,
++    requirementsSha256: finalRequirementsSha,
++    asset: lock.asset,
++    tag: lock.tag,
++    pythonVersion: versionOutput.replace(/^Python\s+/, ''),
++    createdAt: new Date().toISOString(),
++  };
++  fs.writeFileSync(path.join(options.output, readyFileName), `${JSON.stringify(readyMarker, null, 2)}\n`, 'utf8');
++  log(`Runtime ready: ${versionOutput} at ${options.output}`);
++}
++
++main().catch((error) => {
++  console.error(`[prepare-python-runtime] FAILED: ${error.stack || error.message}`);
++  process.exit(1);
++});
+diff --git a/scripts/mac/python-requirements-macos-arm64.txt b/scripts/mac/python-requirements-macos-arm64.txt
+new file mode 100644
+index 0000000..f8b2f09
+--- /dev/null
++++ b/scripts/mac/python-requirements-macos-arm64.txt
+@@ -0,0 +1,16 @@
++ase==3.30.0
++contourpy==1.4.0
++cycler==0.12.1
++fonttools==4.69.1
++kiwisolver==1.5.1
++matplotlib==3.11.2
++numpy==2.5.5
++packaging==26.4
++pillow==13.0.0
++pyparsing==3.3.4
++python-dateutil==4.0.0
++rdkit==2026.9.3
++scipy==1.18.1
++spglib==2.8.0
++typing_extensions==4.16.0
++tzdata==2026.6
+diff --git a/scripts/mac/python-runtime.lock.json b/scripts/mac/python-runtime.lock.json
+new file mode 100644
+index 0000000..a98ce3d
+--- /dev/null
++++ b/scripts/mac/python-runtime.lock.json
+@@ -0,0 +1,17 @@
++{
++  "source": "astral-sh/python-build-standalone",
++  "tag": "20261215",
++  "pythonVersion": "3.12.16",
++  "platform": "aarch64-apple-darwin",
++  "asset": "cpython-3.12.16+20261215-aarch64-apple-darwin-install_only.tar.gz",
++  "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-apple-darwin-install_only.tar.gz",
++  "bytes": 22885300,
++  "sha256": "8f49cf65aeaf5f9e412ba809c8fd298bdd062e51995dcbe68fc566d70495ead4",
++  "sha256Source": "GitHub Releases API asset digest field (release tag 20261215, asset id 887275364)",
++  "assetApiId": 887275364,
++  "mirrors": [
++    "https://ghproxy.vip/",
++    "https://ghproxy.net/",
++    "https://ghfast.top/"
++  ]
++}
+diff --git a/scripts/mac/sign-macos-app.py b/scripts/mac/sign-macos-app.py
+new file mode 100644
+index 0000000..a1610c1
+--- /dev/null
++++ b/scripts/mac/sign-macos-app.py
+@@ -0,0 +1,95 @@
++#!/usr/bin/env python3
++import ctypes
++import os
++import subprocess
++import sys
++
++lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
++lib.listxattr.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
++lib.listxattr.restype = ctypes.c_ssize_t
++lib.removexattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
++lib.removexattr.restype = ctypes.c_int
++XATTR_NOFOLLOW = 1
++MACHO_MAGICS = {
++    'cffaedfe', 'feedfacf', 'cefaedfe', 'feedface',
++    'cafebabe', 'cafebabf', 'bebafeca',
++}
++
++
++def run(args):
++    result = subprocess.run(args, capture_output=True, text=True)
++    if result.returncode != 0:
++        sys.stderr.write(result.stdout + '\n' + result.stderr + '\n')
++        raise SystemExit(f'Command failed ({result.returncode}): {args[:4]}')
++
++
++def remove_detritus_xattrs(app):
++    paths = [app]
++    for dirpath, dirnames, filenames in os.walk(app, followlinks=False):
++        for name in dirnames + filenames:
++            paths.append(os.path.join(dirpath, name))
++    for p in paths:
++        if os.path.islink(p):
++            if not os.path.exists(p) and '/node_modules/.bin/' in p:
++                try:
++                    os.unlink(p)
++                except OSError:
++                    pass
++            continue
++        b = os.fsencode(p)
++        buf = ctypes.create_string_buffer(2048)
++        n = lib.listxattr(b, buf, 2048, XATTR_NOFOLLOW)
++        if n <= 0:
++            continue
++        for x in buf.raw[:n].split(b'\x00'):
++            if x in (b'com.apple.FinderInfo', b'com.apple.ResourceFork', b'com.apple.quarantine'):
++                lib.removexattr(b, x, XATTR_NOFOLLOW)
++
++
++def main():
++    app, entitlements = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
++    contents = os.path.join(app, 'Contents')
++    resources = os.path.join(contents, 'Resources')
++    frameworks = os.path.join(contents, 'Frameworks')
++    python_root = os.path.join(resources, 'chemistry-python')
++
++    mach_o_files = []
++    for dirpath, _, filenames in os.walk(python_root):
++        for name in filenames:
++            p = os.path.join(dirpath, name)
++            if os.path.islink(p):
++                continue
++            with open(p, 'rb') as f:
++                magic = f.read(4).hex()
++            if magic in MACHO_MAGICS:
++                mach_o_files.append(p)
++    for i in range(0, len(mach_o_files), 40):
++        run(['codesign', '--force', '--sign', '-', *mach_o_files[i:i + 40]])
++
++    loose_dylibs = []
++    for dirpath, _, filenames in os.walk(app):
++        for name in filenames:
++            p = os.path.join(dirpath, name)
++            if os.path.islink(p) or not name.endswith('.dylib') or python_root in p:
++                continue
++            loose_dylibs.append(p)
++    for i in range(0, len(loose_dylibs), 40):
++        run(['codesign', '--force', '--sign', '-', *loose_dylibs[i:i + 40]])
++
++    frameworks_list = [os.path.join(frameworks, d) for d in os.listdir(frameworks) if d.endswith('.framework')]
++    frameworks_list.sort(key=lambda p: -p.count(os.sep))
++    for fw in frameworks_list:
++        run(['codesign', '--force', '--sign', '-', fw])
++
++    helpers = sorted(os.path.join(frameworks, d) for d in os.listdir(frameworks) if d.endswith('.app'))
++    for helper in helpers:
++        run(['codesign', '--force', '--sign', '-', '--entitlements', entitlements, helper])
++
++    remove_detritus_xattrs(app)
++    run(['codesign', '--force', '--sign', '-', '--entitlements', entitlements, app])
++    run(['codesign', '--verify', '--deep', '--strict', app])
++    print(f'Signed and verified: {app} ({len(mach_o_files)} Python Mach-O files)')
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/mac/test-python-runtime.mjs b/scripts/mac/test-python-runtime.mjs
+new file mode 100644
+index 0000000..dbe8385
+--- /dev/null
++++ b/scripts/mac/test-python-runtime.mjs
+@@ -0,0 +1,69 @@
++#!/usr/bin/env node
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import path from 'node:path';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++
++const scriptDir = path.dirname(fileURLToPath(import.meta.url));
++const repoRoot = path.resolve(scriptDir, '..', '..');
++const runtimeDir = path.resolve(process.argv[2] || path.join(repoRoot, '.local', 'macos-cache', 'python-runtime'));
++const pythonBin = path.join(runtimeDir, 'bin', 'python3');
++const chemistryDir = path.join(repoRoot, 'desktop', 'chemistry');
++
++assert.ok(fs.existsSync(pythonBin), `Missing python executable: ${pythonBin}`);
++assert.ok(fs.existsSync(path.join(runtimeDir, '.ester-mac-runtime-ready.json')), 'Missing ready marker');
++
++function runClean(args, options = {}) {
++  const result = spawnSync('/usr/bin/env', ['-i', 'PATH=/usr/bin:/bin', 'HOME=/tmp', pythonBin, ...args], {
++    cwd: options.cwd || repoRoot,
++    input: options.input,
++    encoding: 'utf8',
++    maxBuffer: 16 * 1024 * 1024,
++  });
++  return result;
++}
++
++const version = runClean(['--version']);
++assert.equal(version.status, 0, version.stderr);
++console.log(`1. python3 --version: ${version.stdout.trim()}`);
++
++const imports = runClean(['-c', "import rdkit, numpy, scipy, ase, spglib, platform; print('OK', platform.machine(), rdkit.__version__, numpy.__version__, scipy.__version__, ase.__version__, spglib.__version__)"]);
++assert.equal(imports.status, 0, imports.stderr);
++assert.match(imports.stdout, /^OK (arm64|aarch64) /);
++console.log(`2. Imports: ${imports.stdout.trim()}`);
++
++const caps = runClean(['-B', '-X', 'utf8', 'engine.py', '--capabilities'], { cwd: chemistryDir });
++assert.equal(caps.status, 0, caps.stderr);
++const capsJson = JSON.parse(caps.stdout.trim());
++assert.equal(capsJson.schema, 'sciyue-native-capabilities/v1');
++console.log(`3. Capabilities: ${caps.stdout.trim()}`);
++
++const request = {
++  stamp: 'mac-runtime-selftest',
++  operation: 'convert',
++  format: 'xyz',
++  structure: {
++    dimension: 3,
++    atoms: [
++      { id: 'o1', element: 'O', x: 0, y: 0, z: 0, formalCharge: 0 },
++      { id: 'h1', element: 'H', x: 0.95, y: 0, z: 0, formalCharge: 0 },
++      { id: 'h2', element: 'H', x: -0.24, y: 0.92, z: 0, formalCharge: 0 },
++    ],
++    bonds: [{ a: 0, b: 1, order: 1 }, { a: 0, b: 2, order: 1 }],
++  },
++  movableAtomIds: ['o1', 'h1', 'h2'],
++  constraints: [],
++};
++const converted = runClean(['-B', '-X', 'utf8', 'engine.py'], {
++  cwd: chemistryDir,
++  input: JSON.stringify(request),
++});
++assert.equal(converted.status, 0, `${converted.stderr}\n${converted.stdout}`);
++const convertedJson = JSON.parse(converted.stdout.trim());
++assert.equal(convertedJson.error, undefined);
++assert.equal(convertedJson.operation, 'convert');
++assert.equal(convertedJson.format, 'xyz');
++assert.match(convertedJson.text, /^3\n/);
++console.log(`4. Convert request OK (exit ${converted.status}, engine ${convertedJson.engine} ${convertedJson.engineVersion}): ${convertedJson.text.split('\n').slice(0, 2).join(' | ')}`);
++console.log('All python runtime checks passed.');
+diff --git a/scripts/mac/test-runtime-darwin.test.mjs b/scripts/mac/test-runtime-darwin.test.mjs
+new file mode 100644
+index 0000000..89ffa98
+--- /dev/null
++++ b/scripts/mac/test-runtime-darwin.test.mjs
+@@ -0,0 +1,79 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { createRequire } from 'node:module';
++
++const require = createRequire(import.meta.url);
++const { chemistryRuntime, surfaceRuntime } = require('../../desktop/runtime.cjs');
++
++function makeFixture({ withPython = true } = {}) {
++  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ester-darwin-runtime-'));
++  const resourcesPath = path.join(root, 'Resources');
++  const appPath = path.join(resourcesPath, 'app');
++  fs.mkdirSync(path.join(appPath, 'desktop', 'chemistry'), { recursive: true });
++  const enginePath = path.join(appPath, 'desktop', 'chemistry', 'engine.py');
++  fs.writeFileSync(enginePath, '# stub engine\n');
++  const binDir = path.join(resourcesPath, 'chemistry-python', 'bin');
++  fs.mkdirSync(binDir, { recursive: true });
++  if (withPython) {
++    const py = path.join(binDir, 'python3');
++    fs.writeFileSync(py, '#!/bin/sh\nexit 0\n');
++    fs.chmodSync(py, 0o755);
++  }
++  return { root, resourcesPath, appPath, enginePath };
++}
++
++test('darwin packaged chemistryRuntime uses bundled python3 and engine.py script', { skip: process.platform !== 'darwin' }, () => {
++  const f = makeFixture();
++  try {
++    const r = chemistryRuntime({ packaged: true, resourcesPath: f.resourcesPath, appPath: f.appPath });
++    assert.equal(r.executable, path.join(f.resourcesPath, 'chemistry-python', 'bin', 'python3'));
++    assert.deepEqual(r.args, ['-B', '-X', 'utf8', f.enginePath]);
++    assert.equal(r.cwd, path.dirname(f.enginePath));
++    assert.equal(r.bundled, true);
++    assert.equal(r.env.PYTHONNOUSERSITE, '1');
++    assert.equal(r.env.PYTHONPATH, undefined);
++  } finally {
++    fs.rmSync(f.root, { recursive: true, force: true });
++  }
++});
++
++test('darwin packaged surfaceRuntime runs engine.py --surface without PES win32 lock', { skip: process.platform !== 'darwin' }, () => {
++  const f = makeFixture();
++  try {
++    const r = surfaceRuntime({ packaged: true, resourcesPath: f.resourcesPath, appPath: f.appPath });
++    assert.equal(r.executable, path.join(f.resourcesPath, 'chemistry-python', 'bin', 'python3'));
++    assert.deepEqual(r.args, ['-B', '-X', 'utf8', f.enginePath, '--surface']);
++    assert.equal(r.cwd, path.dirname(f.enginePath));
++  } finally {
++    fs.rmSync(f.root, { recursive: true, force: true });
++  }
++});
++
++test('darwin packaged chemistryRuntime falls back to python3.12 binary and works with --empirical-worker arg shape', { skip: process.platform !== 'darwin' }, () => {
++  const f = makeFixture();
++  try {
++    const pyDir = path.join(f.resourcesPath, 'chemistry-python', 'bin');
++    fs.renameSync(path.join(pyDir, 'python3'), path.join(pyDir, 'python3.12'));
++    const r = chemistryRuntime({ packaged: true, resourcesPath: f.resourcesPath, appPath: f.appPath });
++    assert.equal(r.executable, path.join(pyDir, 'python3.12'));
++    assert.deepEqual([...r.args, '--empirical-worker'].slice(0, 3), ['-B', '-X', 'utf8']);
++    assert.equal([...r.args, '--empirical-worker'].at(-1), '--empirical-worker');
++  } finally {
++    fs.rmSync(f.root, { recursive: true, force: true });
++  }
++});
++
++test('darwin packaged chemistryRuntime fails clearly when bundled python is missing', { skip: process.platform !== 'darwin' }, () => {
++  const f = makeFixture({ withPython: false });
++  try {
++    assert.throws(
++      () => chemistryRuntime({ packaged: true, resourcesPath: f.resourcesPath, appPath: f.appPath }),
++      /MAC_PYTHON_RUNTIME_MISSING/,
++    );
++  } finally {
++    fs.rmSync(f.root, { recursive: true, force: true });
++  }
++});
+diff --git a/scripts/mac/test-ssh-posix-paths.test.mjs b/scripts/mac/test-ssh-posix-paths.test.mjs
+new file mode 100644
+index 0000000..3433665
+--- /dev/null
++++ b/scripts/mac/test-ssh-posix-paths.test.mjs
+@@ -0,0 +1,97 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { spawnSync } from 'node:child_process';
++import { createRequire } from 'node:module';
++import { fileURLToPath } from 'node:url';
++
++const require = createRequire(import.meta.url);
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
++const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ester-ssh-paths-'));
++const tsc = spawnSync(process.execPath, [
++  path.join(root, 'node_modules/typescript/bin/tsc'),
++  '--ignoreConfig', path.join(root, 'src/web/task-system/environment-assistant.ts'),
++  '--module', 'commonjs', '--target', 'es2022', '--skipLibCheck',
++  '--outDir', tmp,
++], { encoding: 'utf8' });
++if (tsc.status !== 0) throw new Error(`tsc failed: ${tsc.stderr}\n${tsc.stdout}`);
++function findCompiled(dir, name) {
++  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
++    const full = path.join(dir, entry.name);
++    if (entry.isDirectory()) {
++      const hit = findCompiled(full, name);
++      if (hit) return hit;
++    }
++    if (entry.isFile() && entry.name === name) return full;
++  }
++  return null;
++}
++const compiledAssistant = findCompiled(tmp, 'environment-assistant.js');
++if (!compiledAssistant) throw new Error('Compiled environment-assistant.js not found in temp output');
++const assistant = require(compiledAssistant);
++const { sanitizeEnvironment } = require(path.join(root, 'desktop/task-system/environments.cjs'));
++
++test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
++
++test('client platform detection handles macOS, Windows and Linux user agents', () => {
++  assert.equal(assistant.detectClientPlatform('MacIntel Mozilla/5.0 (Macintosh; Intel Mac OS X)'), 'darwin');
++  assert.equal(assistant.detectClientPlatform('Win32 Mozilla/5.0 (Windows NT 10.0)'), 'win32');
++  assert.equal(assistant.detectClientPlatform('Linux x86_64'), 'linux');
++  assert.equal(assistant.isSshOnlyClientPlatform('darwin'), true);
++  assert.equal(assistant.isSshOnlyClientPlatform('win32'), false);
++});
++
++test('privateKeyPath accepts POSIX paths on macOS and Windows drive paths on Windows', () => {
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', '/Users/alice/.ssh/id_ed25519', 'ssh', 'darwin'), true);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', 'C:\\Users\\alice\\.ssh\\id_ed25519', 'ssh', 'darwin'), false);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', 'relative/id', 'ssh', 'darwin'), false);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', 'C:\\Users\\alice\\.ssh\\id_ed25519', 'ssh', 'win32'), true);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', '/Users/alice/.ssh/id_ed25519', 'ssh', 'win32'), false);
++  assert.equal(assistant.validEnvironmentPath('executable', '/opt/orca/orca', 'ssh', 'darwin'), true);
++  assert.equal(assistant.validEnvironmentPath('executable', 'C:\\orca\\orca.exe', 'ssh', 'darwin'), false);
++});
++
++test('availableEnvironmentModes hides local/wsl off Windows and keeps full choices on Windows', () => {
++  assert.deepEqual(assistant.availableEnvironmentModes('darwin'), ['ssh', 'slurm']);
++  assert.deepEqual(assistant.availableEnvironmentModes('linux'), ['ssh', 'slurm']);
++  assert.deepEqual(assistant.availableEnvironmentModes('win32'), ['local', 'wsl', 'ssh', 'slurm']);
++});
++
++test('environmentPathPlaceholder reflects private key path style per explicit client platform', () => {
++  const env = { engineId: 'orca', connectionKind: 'ssh' };
++  assert.match(assistant.environmentPathPlaceholder(env, 'privateKeyPath', 'darwin'), /\/Users\/.*\.ssh/);
++  assert.match(assistant.environmentPathPlaceholder(env, 'privateKeyPath', 'linux'), /\/home\/.*\.ssh/);
++  assert.match(assistant.environmentPathPlaceholder(env, 'privateKeyPath', 'win32'), /C:\\Users/);
++});
++
++function baseSshPrivateKey(privateKeyPath) {
++  return {
++    environmentId: 'env-ssh-1', revision: 1, displayName: '测试 SSH',
++    engineId: 'orca', connectionKind: 'ssh', schedulerKind: 'none',
++    host: 'hpc.example.edu', port: 22, user: 'alice',
++    executable: '/opt/orca/orca', workingRoot: '/home/alice/es-tasks',
++    authentication: 'private-key', privateKeyPath,
++  };
++}
++
++test('backend sanitizeEnvironment accepts host-absolute POSIX private key on non-Windows', { skip: process.platform === 'win32' }, () => {
++  const keyPath = path.join(os.homedir(), '.ssh', 'id_ed25519');
++  const clean = sanitizeEnvironment(baseSshPrivateKey(keyPath));
++  assert.equal(clean.privateKeyPath, keyPath);
++
++  assert.throws(() => sanitizeEnvironment(baseSshPrivateKey('relative/key')), /PRIVATE_KEY_LOCAL_PATH_REQUIRED/);
++  assert.throws(() => sanitizeEnvironment(baseSshPrivateKey('C:\\Users\\alice\\.ssh\\id_ed25519')), /PRIVATE_KEY_LOCAL_PATH_REQUIRED/);
++});
++
++test('backend sanitizeEnvironment preserves password/agent SSH, Slurm-over-SSH rules and keyless SSH', () => {
++  const passwordAuth = { ...baseSshPrivateKey(''), authentication: 'password', privateKeyPath: '' };
++  assert.equal(sanitizeEnvironment(passwordAuth).authentication, 'password');
++
++  const slurmSsh = { ...baseSshPrivateKey(path.join(os.homedir(), '.ssh', 'id_ed25519')), schedulerKind: 'slurm' };
++  assert.equal(sanitizeEnvironment(slurmSsh).schedulerKind, 'slurm');
++
++  const badSlurm = { ...baseSshPrivateKey(''), connectionKind: 'local', schedulerKind: 'slurm' };
++  assert.throws(() => sanitizeEnvironment(badSlurm));
++});
+diff --git a/src/web/modeling/SettingsPanel.tsx b/src/web/modeling/SettingsPanel.tsx
+index cacd6b5..57bd4ce 100644
+--- a/src/web/modeling/SettingsPanel.tsx
++++ b/src/web/modeling/SettingsPanel.tsx
+@@ -94,6 +94,16 @@ export default function SettingsPanel(p:SettingsPanelProps){
+   const [mirrorPolicy,setMirrorPolicy]=useState<NetMirrorPolicy>('auto-cn');
+   const availablePages=updateBridge?pages:pages.filter(([id])=>id!=='update');
+   const [page,setPage]=useState<SettingsPage>(p.navigation?.target.page??p.initialPage??memory.get(owner)?.page??'display'),[font,setFont]=useInterfaceFontSize();
++  const [editionNotice,setEditionNotice]=useState<string|null>(null);
++  useEffect(()=>{
++    let active=true;
++    const desktop=typeof window==='undefined'?undefined:window.sciyueDesktop;
++    if(desktop?.info)void desktop.info().then(info=>{
++      const label=(info as {editionLabel?:unknown})?.editionLabel;
++      if(active&&typeof label==='string')setEditionNotice(label);
++    }).catch(()=>{});
++    return()=>{active=false;};
++  },[]);
+   const [visitedPages,setVisitedPages]=useState<ReadonlySet<SettingsPage>>(()=>new Set([page]));
+   useEffect(()=>{setVisitedPages(prev=>prev.has(page)?prev:new Set([...prev,page]));},[page]);
+   const [connection,setConnection]=useState<PlotSettingsConnection>();
+@@ -212,7 +222,7 @@ export default function SettingsPanel(p:SettingsPanelProps){
+           {view.sciyueDesktop?.syProject&&<WindowsAssociationCard invoke={view.sciyueDesktop.syProject} active={page==='tools'}/>}</>}
+       </InputSettingsStack></section>;})}
+       {p.extra&&page==='tools'&&p.extra}
+-    </InputSettingsLayout></div></div><footer className="sy-settings-footer"><button type="button" onClick={close}>关闭</button></footer>
++    </InputSettingsLayout></div></div><footer className="sy-settings-footer">{editionNotice&&<span className="sy-settings-edition" style={{marginRight:'auto',fontSize:12,opacity:0.85,lineHeight:1.45}}>{editionNotice}</span>}<button type="button" onClick={close}>关闭</button></footer>
+     {migrationBridge&&<V221MigrationDialog open={migrationOpen} bridge={migrationBridge} isPreview={waveAPreview&&!waveADesktop?.v221Migration} ownerDocument={owner} onClose={()=>setMigrationOpen(false)}/>}
+     {handles.map(edge=><div key={edge} className="sy-settings-resize" data-settings-resize={edge} aria-hidden="true"
+       onPointerDown={event=>start(event,edge)} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}/>)}
+diff --git a/src/web/task-system/EnvironmentSettings.tsx b/src/web/task-system/EnvironmentSettings.tsx
+index 42b66fa..a5e3b38 100644
+--- a/src/web/task-system/EnvironmentSettings.tsx
++++ b/src/web/task-system/EnvironmentSettings.tsx
+@@ -13,7 +13,10 @@ import {
+ 	submitTemplateVariables,
+ 	environmentConfigurationMarkdown,
+ 	initializationSnippets,
+-	environmentPathPlaceholder
++	environmentPathPlaceholder,
++	availableEnvironmentModes,
++	isSshOnlyClientPlatform,
++	validEnvironmentPath
+ } from "./environment-assistant";
+ import TaskFieldHelp from "./TaskFieldHelp";
+ import DialogShell from "../DialogShell";
+@@ -248,9 +251,7 @@ export default function EnvironmentSettings({
+ 		siteDraftDirty;
+ 	const validPort = /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+ 	function validPath(key: PathField, value: string) {
+-		return key !== "privateKeyPath" && draft.connectionKind !== "local"
+-			? value.startsWith("/")
+-			: /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(value);
++		return validEnvironmentPath(key, value, draft.connectionKind);
+ 	}
+ 	function invalid(key: TextField | "port") {
+ 		if (key === "port") return !validPort;
+@@ -961,13 +962,16 @@ export default function EnvironmentSettings({
+ 								value={environmentMode(draft)}
+ 								onChange={(event) => switchMode(event.target.value as EnvironmentMode)}
+ 							>
+-								<option value="local">Windows 本机</option>
+-								<option value="wsl">WSL2</option>
++								{availableEnvironmentModes().includes("local") && <option value="local">Windows 本机</option>}
++								{availableEnvironmentModes().includes("wsl") && <option value="wsl">WSL2</option>}
+ 								<option value="ssh">SSH服务器</option>
+ 								<option value="slurm">SSH + Slurm</option>
+ 							</select>
+ 						</label>
+ 					</div>
++					{isSshOnlyClientPlatform() && (draft.connectionKind === "local" || draft.connectionKind === "wsl") && (
++						<p role="note">当前已加载的 {draft.connectionKind === "local" ? "Windows 本机" : "WSL2"} 环境在非 Windows 系统上不受支持，请切换为 SSH服务器 或 SSH + Slurm。</p>
++					)}
+ 				</section>
+ 				{draft.connectionKind !== "local" && (
+ 					<section className="task-env-section">
+diff --git a/src/web/task-system/environment-assistant.ts b/src/web/task-system/environment-assistant.ts
+index 87a16b9..70c5192 100644
+--- a/src/web/task-system/environment-assistant.ts
++++ b/src/web/task-system/environment-assistant.ts
+@@ -1,5 +1,8 @@
+ import type { EnvironmentView } from "../../task-system/application-contracts";
+ 
++// Platform detection and SSH-only client environment mode helpers adapted from
++// Lactone Studio by mcardZH (https://github.com/mcardZH/Lactone-Studio), used under LICENSE.txt.
++
+ export const environmentPresets = [
+ 	{
+ 		id: "windows",
+@@ -10,6 +13,42 @@ export const environmentPresets = [
+ 	{ id: "ssh", name: "SSH 普通后台", fields: { connectionKind: "ssh", schedulerKind: "none" } },
+ 	{ id: "slurm", name: "SSH + Slurm", fields: { connectionKind: "ssh", schedulerKind: "slurm" } }
+ ] as const;
++
++export function detectClientPlatform(explicitPlatform?: string): "darwin" | "win32" | "linux" {
++	const raw =
++		explicitPlatform ??
++		(typeof navigator !== "undefined" && (navigator.platform || navigator.userAgent)
++			? `${navigator.platform || ""} ${navigator.userAgent || ""}`
++			: typeof (globalThis as { process?: { platform?: unknown } }).process?.platform === "string"
++				? String((globalThis as { process?: { platform?: string } }).process?.platform)
++				: "");
++	const lower = raw.toLowerCase();
++	if (lower.includes("darwin") || lower.includes("mac")) return "darwin";
++	if (lower.includes("win")) return "win32";
++	if (lower.includes("linux")) return "linux";
++	return "win32";
++}
++
++export function isSshOnlyClientPlatform(explicitPlatform?: string): boolean {
++	return detectClientPlatform(explicitPlatform) !== "win32";
++}
++
++export function availableEnvironmentModes(explicitPlatform?: string): Array<"local" | "wsl" | "ssh" | "slurm"> {
++	return isSshOnlyClientPlatform(explicitPlatform) ? ["ssh", "slurm"] : ["local", "wsl", "ssh", "slurm"];
++}
++
++export function validEnvironmentPath(
++	field: "executable" | "workingRoot" | "privateKeyPath",
++	value: string,
++	connectionKind: string,
++	explicitPlatform?: string
++): boolean {
++	const windowsAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/;
++	if (field === "privateKeyPath") {
++		return isSshOnlyClientPlatform(explicitPlatform) ? value.startsWith("/") : windowsAbsolute.test(value);
++	}
++	return connectionKind !== "local" ? value.startsWith("/") : windowsAbsolute.test(value);
++}
+ export const environmentHelp: Record<string, string> = {
+ 	user: "WSL 执行用户是发行版内的账户；请明确填写实际用户。",
+ 	authentication: "SSH Agent 不需要密码框。私钥文件始终从本机选择，密码与口令只交给凭据入口。",
+@@ -43,9 +82,17 @@ export const submitTemplateVariables = [
+ /** Examples are display-only; callers never copy them into configuration values. */
+ export function environmentPathPlaceholder(
+ 	environment: Pick<EnvironmentView, "engineId" | "connectionKind">,
+-	field: "executable" | "workingRoot" | "privateKeyPath"
++	field: "executable" | "workingRoot" | "privateKeyPath",
++	explicitPlatform?: string
+ ) {
+-	if (field === "privateKeyPath") return "例如 C:\\Users\\your-user\\.ssh\\id_ed25519";
++	if (field === "privateKeyPath") {
++		const client = detectClientPlatform(explicitPlatform);
++		return client === "darwin"
++			? "例如 /Users/your-user/.ssh/id_ed25519"
++			: client === "linux"
++				? "例如 /home/your-user/.ssh/id_ed25519"
++				: "例如 C:\\Users\\your-user\\.ssh\\id_ed25519";
++	}
+ 	if (environment.connectionKind === "local") {
+ 		if (field === "workingRoot") return "例如 D:\\ES-Tasks";
+ 		return environment.engineId === "gaussian"
+@@ -174,7 +221,7 @@ export function environmentConfigurationMarkdown(
+ | host / 主机 | ssh 必填，其余空字符串 | 实际主机名或地址 |
+ | port / 端口 | 数字整数 1–65535；ssh 必填 | 已确认默认端口才用 22，不从其他站点复制 |
+ | authentication / 认证方式 | agent / password / private-key | 非 ssh 用 agent；秘密不放 JSON |
+-| privateKeyPath / 本机私钥文件 | private-key 必填，其余空字符串 | 始终是 ES 所在 Windows 的本机绝对文件路径，不是私钥正文 |
++| privateKeyPath / 本机私钥文件 | private-key 必填，其余空字符串 | 始终是运行 ES 的本机操作系统绝对文件路径（Windows 如 C:\\Users\\...，macOS/Linux 如 /Users/... 或 /home/...），不是私钥正文，也不是远端服务器路径 |
+ | partition / 分区 | slurm 字符串，其余空字符串 | 按实际站点要求，空值服从站点规则 |
+ | account / 账户 | slurm 字符串，其余空字符串 | 站点未要求可留空，不复制其他客户账户 |
+ | qos / QoS | slurm 字符串，其余空字符串 | 按站点规则；留空不表示无限资源 |
+@@ -250,7 +297,7 @@ SSH+Slurm 自定义提交命令只支持 {submitScriptPath} 和 {workingPath}，
+ 
+ 先指出缺少的真实入口/工作父目录、发行版用户、SSH 认证或 Slurm 站点规则；必要问题集中列出。管理员的交互终端脚本不一定适用非交互运行。Windows 路径不可作为 SSH/WSL 软件路径。privateKeyPath 是文件位置，不能粘贴密钥内容。Slurm 空值不是无限申请。
+ 
+-请按顺序给：字段→值→依据/核对情况→留空行为表（Windows 路径用行内代码保留原反斜杠）；必要初始化及影响；仅在所有适用必填资料齐全时给严格 JSON；待 ES 实际检测项。环境名称允许按实际软件与连接方式给可修改建议，不单独构成待补资料或阻塞项。不在任何输出藏秘密，不声称保存/导入就已运行成功。
++请按顺序给：字段→值→依据/核对情况→留空行为表（本机私钥路径按运行 ES 的宿主系统书写，Windows 路径用行内代码保留原反斜杠，macOS/Linux 使用正斜杠绝对路径；远端软件入口与工作目录始终是远端 Linux 路径）；必要初始化及影响；仅在所有适用必填资料齐全时给严格 JSON；待 ES 实际检测项。环境名称允许按实际软件与连接方式给可修改建议，不单独构成待补资料或阻塞项。不在任何输出藏秘密，不声称保存/导入就已运行成功。
+ ${environment ? `\n## 当前${source === "draft" ? "表单草稿" : "已保存"}的无秘密配置预览\n\n${source === "draft" ? "这是当前表单草稿，尚未据此保存或检测。" : "这是已保存配置，保存不代表已检测。"}以下仅供核对，重新导入会应用到新草稿。${includeScripts ? "已主动选择加入脚本，请逐项核对。" : "初始化与自定义脚本未附带。"}\n\n\`\`\`json\n${JSON.stringify(configurationWithoutSecrets(environment, includeScripts), null, 2)}\n\`\`\`\n` : ""}`;
+ }
+ export function environmentPrompt(

@@ -1,0 +1,199 @@
+From 4d1ecd44e445215a221e29a353f226a0866b2668 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 18:20:01 +0800
+Subject: [PATCH 2/9] docs: add macOS app packaging implementation plan
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+将设计拆成 6 个按易到难排序的任务：
+1. npm ci 与 npm run build（必要时使用项目私有 Node 24，不改系统 Node）。
+2. prepare-python-runtime.mjs 下载固定 SHA-256 的 python-build-standalone，按锁定 requirements 安装并生成完成标记。
+3. runtime.cjs 的 Darwin 分支（使用内置 node:test 做 TDD，覆盖正常参数、--surface 和缺解释器报错）。
+4. main.cjs 的 Mac 打包态用户数据目录分支与 Electron 未打包冒烟。
+5. build-macos-app.mjs 调用 @electron/packager（asar=false、排除 third-party 等 614MB 构建归档、.icns 生成、ad-hoc 签名与 ditto zip）。
+6. 在真实打包 .app 上做 codesign、lipo、干净环境 Python、Playwright 启动与用户目录隔离验收。
+
+明确规则：子智能体只处理独立文件、不执行 git 提交；构建缓存（.local/、.cache/）与产物（release/）不进 Git。
+---
+ docs/plans/2026-12-23-macos-app-packaging.md | 168 +++++++++++++++++++
+ 1 file changed, 168 insertions(+)
+ create mode 100644 docs/plans/2026-12-23-macos-app-packaging.md
+
+diff --git a/docs/plans/2026-12-23-macos-app-packaging.md b/docs/plans/2026-12-23-macos-app-packaging.md
+new file mode 100644
+index 0000000..9ceafa6
+--- /dev/null
++++ b/docs/plans/2026-12-23-macos-app-packaging.md
+@@ -0,0 +1,168 @@
++# Ester Studio macOS arm64 本机自用打包 Implementation Plan
++
++> **For implementer:** Execute task-by-task (subagents via Agent tool allowed for disjoint files; main agent owns git commits). User pre-approved execution and waived plan review.
++
++**Goal:** 产出一个在本机 Apple Silicon Mac 上双击可用、支持本地 RDKit 建模与远程 SSH Linux 计算的 `Ester Studio.app`（arm64，ad-hoc 签名）。
++
++**Architecture:** Electron 44.7.0 壳（`asar: false`）+ 内嵌 python-build-standalone CPython 3.12 arm64（rdkit/numpy/scipy/ase/spglib）+ 最小 `darwin` 分支绕过 Windows 便携目录/运行时锁；远程任务走现有 `ssh2` + 远端 Linux POSIX runner。
++
++**Tech Stack:** Electron 44.7.0、`@electron/packager`、React 19/Vite 8、Python 3.12 + RDKit、Node 内置 `node --test`。
++
++**硬性约束（用户指令）：**
++- 从易到难执行；先跑通前端和 Electron 启动，再内嵌 Python，最后打 `.app`。
++- 同一移植报错最多修复 2–3 轮；遇到反复报错或 Windows 深层原生耦合（PES/libxtb、DPAPI、Windows Job 等）无法简单绕开时，停止死磕，保留现场与日志，向用户报告并请其审阅。
++- 子智能体只改自己负责的文件、不做 `git commit`，提交由主智能体统一执行。
++- `release/`、`.local/`、`.build/` 等产物目录不提交 Git。
++
++---
++
++### Task 1: 依赖安装与前端/运行时资产构建（最易）
++
++**Objective:** 安装锁定依赖并确认前端与跨平台 runtime 准备脚本能否在 macOS arm64 直接通过。
++
++**Files:**
++- Modify: `package.json`、`package-lock.json`（后续安装 `@electron/packager` 时）
++- Modify: `.gitignore`（追加 `.local/`、`build/macos/`、`release/`）
++
++**Steps:**
++1. 更新 `.gitignore` 追加：
++   ```gitignore
++   .local/
++   build/
++   release/
++   *.app
++   ```
++   （保留之前已有的 `build/`、`dist/` 等，避免重复。）
++2. 执行 `npm ci`（默认 registry 超时/过慢时改用 `--registry=https://registry.npmmirror.com` 并设置 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`）。
++3. 执行 `npm run build`（内部含 `prebuild` → `node scripts/prepare-runtime-assets.mjs` 与 `tsc --noEmit && vite build`）。
++   - 若报 Node 版本或 `node:zlib` zstd 缺失，下载 Node 24 darwin-arm64 到 `.local/macos-cache/node24` 后用其 `bin/npm run build`。
++   - 若 `prepare-runtime-assets.mjs` 内某个子步骤为 Windows 专属，只在 `scripts/prepare-runtime-assets.mjs` 或调用处加最小 `process.platform === 'darwin'` 分支跳过 Windows 专属项（保持跨平台项：preload、3dmol patch、prepare-chemistry、task-system 公共生成）。
++4. 验证：`ls -lh dist/index.html`，`npx tsc --noEmit` 通过。
++5. Commit：`chore: prepare cross-platform build for macOS`。
++
++---
++
++### Task 2: 内嵌 macOS Python 运行时脚本与锁定依赖（中等，可派子智能体）
++
++**Objective:** 提供幂等脚本，在项目缓存目录准备可重定位的 CPython 3.12 arm64 运行时并安装建模依赖。
++
++**Files:**
++- Create: `scripts/mac/prepare-python-runtime.mjs`
++- Create: `scripts/mac/python-runtime.lock.json`（记录 python-build-standalone release tag、asset 名、SHA-256、大小）
++- Create: `scripts/mac/python-requirements-macos-arm64.txt`（锁定 `numpy`、`scipy`、`rdkit`、`ase`、`spglib` 的精确版本）
++- Test: `scripts/mac/test-python-runtime.mjs`（Node 断言脚本，验证运行时文件存在且干净环境可跑）
++
++**Steps:**
++1. 通过 GitHub API（或直接查 `astral-sh/python-build-standalone` releases）选定一个稳定 release 中 `cpython-3.12.*-aarch64-apple-darwin-install_only.tar.gz`，写入 `python-runtime.lock.json`（版本、tag、url、sha256）。
++2. `prepare-python-runtime.mjs` 逻辑：
++   - 目标缓存目录：`.local/macos-cache/python-runtime`（内部布局为解压后的根，含 `bin/python3`）。
++   - 已存在标记 `.ester-mac-runtime-ready` 且其记录的 sha256 匹配则直接复用退出 0。
++   - 下载 tarball 到 `.local/macos-cache/downloads/`（先直连 `github.com`，超时/低速时改用 `https://ghfast.top/<url>`；固定 IP 解析失败时重新 `dig` 解析，单连接或 4 路分片，失败最多 3 轮）。
++   - 校验 SHA-256 后解压到临时目录再原子替换到目标目录。
++   - 用该运行时的 `bin/python3 -m pip install --no-cache-dir -r ...` 安装依赖（首次解析版本后把 `pip freeze` 中 numpy/scipy/rdkit/ase/spglib 精确版本写回 requirements 锁文件；重跑时严格按锁文件安装）。
++   - 清理 `__pycache__` 以外的测试大文件可选；不删 `libpython` 和 `.dylib`。
++   - 写入 ready 标记。
++3. 支持可选输出参数 `--output <dir>`（供后续测试指定独立目录），默认输出到缓存目录。
++4. 验证（`env -i PATH=/usr/bin:/bin` 干净环境）：
++   - `<python> -c "import rdkit, numpy, scipy, ase, spglib; print('OK')"`
++   - `<python> desktop/chemistry/engine.py --capabilities` 输出合法 JSON（注意运行目录 `cwd=desktop/chemistry` 或用 `PYTHONPATH` 指向该目录做测试）。
++5. 验证完成后子智能体只汇报路径和结果，不提交 git；主智能体提交：`feat: add macOS bundled Python runtime preparation`。
++
++---
++
++### Task 3: `desktop/runtime.cjs` 的 Darwin 分支（TDD）
++
++**Objective:** 让打包后的 Mac 应用通过内嵌 Python 运行 `engine.py` 与 `engine.py --surface`。
++
++**Files:**
++- Modify: `desktop/runtime.cjs`
++- Create: `scripts/mac/test-runtime-darwin.test.mjs`（`node:test` + `node:assert/strict` + `os.tmpdir()` 临时目录）
++
++**Steps:**
++1. 写失败测试（在 macOS 本机直接以 `process.platform === 'darwin'` 运行）：
++   - 构造临时 `resourcesPath`：`mkdir -p <tmp>/chemistry-python/bin`，写入可执行假 `python3`（shell 脚本或 symlink `/usr/bin/true` 占位后检查参数形状）；构造 `appPath/desktop/chemistry/engine.py`。
++   - 断言 `chemistryRuntime({ packaged: true, resourcesPath, appPath })`：
++     - `executable` 以 `chemistry-python/bin/python3` 结尾（若 `python3` 不存在但 `python3.12` 存在则回退 `python3.12`）；
++     - `args` 为 `['-B', '-X', 'utf8', <appPath>/desktop/chemistry/engine.py]`（不附带多余的脚本参数）；
++     - 附带 `env` 中 `PYTHONNOUSERSITE: '1'` 且不含外部 `PYTHONPATH`（检查现有调用方如何合并 `env`，保持接口兼容：若 `chemistryRuntime` 原返回不含 `env`，查看调用点是否透传 `.env`；若不透传则在返回里加 `env` 并在主进程 spawn 处或 `python-spawn.cjs` 合并，优先用最小改动）。
++   - 断言 `surfaceRuntime({ packaged: true, resourcesPath, appPath })` 的 `args` 末尾包含 `--surface`。
++   - 断言缺失 python3 时抛出明确错误而非去读 `.local/dependencies/win-x64`。
++2. 运行 `node --test scripts/mac/test-runtime-darwin.test.mjs` 确认失败。
++3. 修改 `desktop/runtime.cjs`：
++   - 文件顶部或内部判断 `process.platform === 'darwin'`，`packaged` 分支走新 helper `darwinChemistryRuntime({ resourcesPath, appPath })`；`surfaceRuntime` 在 `darwin` 下直接返回 `{ ...darwinChemistryRuntime(...), args: [...runtime.args, '--surface'], cwd: runtime.cwd, env: runtime.env }`。
++   - 非 `darwin` 分支代码逐字保留。
++4. 运行测试通过。
++5. Commit：`feat: support bundled Python runtime on macOS`。
++
++---
++
++### Task 4: `desktop/main.cjs` 打包态 Darwin 用户目录与启动分支 + 非打包冒烟
++
++**Objective:** 打包态 Mac 应用不把数据写进 `.app`，跳过 Windows 便携目录与更新链；在正式打 `.app` 前先用 Electron 直接加载源码冒烟。
++
++**Files:**
++- Modify: `desktop/main.cjs`（约 110–220 行 `portableProfile` 初始化区、`programRoot` 行 140 附近、行 210–220 便携更新检查处）
++
++**Steps:**
++1. 设计最小改动结构：
++   - 定义 `const darwinPackaged = app.isPackaged && process.platform === 'darwin';`。
++   - 将 `if (isolatedIO) {...} else if (app.isPackaged) {...} else {...}` 改为：在 `app.isPackaged && process.platform === 'darwin'` 分支里：
++     ```js
++     const profile = prepareVersionProfile(fsSync, app.getPath('appData'), 'Ester Studio');
++     // 或显式 app.setPath('userData', path.join(app.getPath('appData'), 'Ester Studio', ...))
++     app.setPath('userData', profile);
++     app.setPath('sessionData', path.join(profile, 'session'));
++     ```
++     具体以不触发 `prepareVersionProfile` 内部 Windows 检查为准（先读 `prepareVersionProfile` 所在模块确认跨平台，否则直接 `fsSync.mkdirSync(..., { recursive: true })` 后 `app.setPath`）。
++   - `programRoot`：`darwinPackaged ? process.resourcesPath : (installedLayout?.slotRoot ?? portableProfile?.layout?.distributionRoot ?? appPath)`。
++   - 行 210 `if (ownsProfile && portableRoot && !installedLayout)` 在 darwinPackaged 下 `portableProfile` 为 `null` 时自然跳过；检查其余引用 `portableProfile?.` 的地方是否都有可选链或判空（若发现未判空的顶层调用，在 darwinPackaged 下跳过或给空 profile 对象，优先最小判空保护）。
++2. 先用未打包 Electron 冒烟（`app.isPackaged === false`）：
++   - 执行 `SCIYUE_PYTHON=<Task2 python3 绝对路径> npx electron .`（或 `node scripts/desktop-start.mjs` 加 env）。
++   - 观察是否出现主窗口、主进程是否报错（用 `@playwright/test` 的 `_electron.launch({ args: ['.'], env: { ...process.env, SCIYUE_PYTHON: ... } })` 更可控，15–30 秒超时内检查 `firstWindow()` 可见、无 crash）。
++   - 记录并修复启动阻断（每处最多 2–3 轮；深度 Windows 绑定则跳过该功能或停下来报告）。
++3. Commit：`feat: bootstrap packaged macOS profile paths and verify Electron startup`。
++
++---
++
++### Task 5: `.app` 打包脚本、图标与 ad-hoc 签名
++
++**Objective:** 一条命令生成 arm64 `.app`、签名并输出 zip。
++
++**Files:**
++- Modify: `package.json`（devDependencies 加 `@electron/packager`；scripts 加 `"build:mac": "node scripts/mac/build-macos-app.mjs"`）
++- Create: `scripts/mac/build-macos-app.mjs`
++
++**Steps:**
++1. 安装 packager：`npm install --save-dev @electron/packager`（与现有 npm lock 一致）。
++2. 准备图标：用 `sips` 将 `public/brand-icon.png` 生成 iconset 各尺寸 PNG，`iconutil -c icns` 输出 `build/macos/icon.icns`（若原图非正方形，先检查 `sips -g pixelWidth -g pixelHeight`，居中裁剪成正方形）。
++3. `build-macos-app.mjs` 流程：
++   - 确保前端 `dist/` 与 runtime assets 已构建（调用已验证的构建命令）。
++   - 调用 `node scripts/mac/prepare-python-runtime.mjs` 确保缓存运行时就绪。
++   - 调 `@electron/packager` API `packager({ dir: root, out: 'build/macos/packager-out', name: 'Ester Studio', platform: 'darwin', arch: 'arm64', electronVersion: '44.7.0', appBundleId: 'studio.ester.desktop', icon: icnsPath, asar: false, prune: true, overwrite: true, executableName: 'Ester Studio', ignore: [...] })`。
++     - `ignore` 用正则排除根级 `.git`、`.local`、`release`、`build`（注意不能误排 `Resources/app` 内需要的构建输出目录——所以先把 `build` 从 ignore 排除或把临时目录放 `.local/mac-build/`！**统一用 `.local/mac-build/` 存放打包中间产物与 icon.icns**，最终 `.app` 移到 `release/mac-arm64/`，避免 ignore 规则误杀源码里的 `build` 路径）、`docs`、`portal`、`third-party/corresponding-sources`、`third-party/build-inputs`、`third-party/pes-libxtb` 等大目录；保留 `desktop`、`dist`、`src`、`public`、`scripts`（或排除 `scripts` 中非运行必需项，若运行时不引用则排除 `scripts/release`）、`licenses`、`skills`、`package.json`、`node_modules`（由 prune 裁剪）。
++   - 打包完成后：
++     - 将缓存的 python 运行时复制到 `<app>/Contents/Resources/chemistry-python/`（用 `ditto` 保留权限与 symlink）。
++     - 确认 `<app>/Contents/Resources/licenses` 存在（若 appPath 已是 `Resources/app`，顶层 `programRoot` 指向 `Resources`，因此需要同时放一份 `licenses/` 到 `Contents/Resources/licenses`）。
++     - 递归找出 `chemistry-python` 下所有 Mach-O 文件（`file` 输出含 `Mach-O`），`chmod +x` 可执行文件后逐个 `codesign --force --sign - <file>`。
++     - 外层 `.app` 执行 `codesign --force --deep --sign - <app>`，再 `codesign --verify --deep --strict <app>`。
++     - 移动到 `release/mac-arm64/Ester Studio.app`，并用 `ditto -c -k --keepParent` 生成 `Ester-Studio-v2.2.7-mac-arm64.zip`。
++4. Commit：`feat: add macOS .app packaging script`。
++
++---
++
++### Task 6: 端到端验证（打包后 `.app`）
++
++**Objective:** 在真实打包产物上验证启动、本地建模后端与用户目录隔离。
++
++**Steps:**
++1. `npm run build:mac` 完整跑通。
++2. `codesign --verify --deep --strict "release/mac-arm64/Ester Studio.app"` 与 `lipo -info` 检查主二进制、内嵌 `python3.12` 均为 arm64。
++3. 干净环境（`env -i PATH=/usr/bin:/bin HOME="$TMPDIR"`）下运行包内 Python：
++   - `engine.py --capabilities` 返回 JSON；
++   - 用 `node` 或 `python` 调 `engine.py` 发一个最小合法结构生成/成键请求（参照 `engine.py` `main()` 输入格式，或直接 `from rdkit import Chem; from rdkit.Chem import AllChem` + 调 `engine.py` 入口一次），确认不依赖外部 Conda。
++4. 用 Playwright `_electron.launch({ executablePath: '<...>/Contents/MacOS/Ester Studio', args: [] })`（必要时加 `ELECTRON_EXTRA_LAUNCH_ARGS` 或 `args: ['--no-sandbox']`）启动 `.app`：
++   - 30 秒内拿到 `window()`，标题非空、body 非空白，截图保存到 `.local/macos-verify/app.png`；
++   - 记录主进程 console/exit 异常；
++   - 检查 `~/Library/Application Support/` 下新建了应用数据目录，且 `find "release/mac-arm64/Ester Studio.app" -newer <marker>` 无运行时写入的 `data/`、`cache/`。
++5. 若第 4 步出现 Windows 专属顶层校验阻断，回到 Task 4 原则：每处最多修 2–3 轮；超过或涉及深层 Windows 原生模块（DPAPI `.node`、便携签名证明、PES 锁）无法绕开时，**停止重试，保留日志和当前 diff，向用户汇报等待审阅**。
++6. 全部通过后 `git status` 确认无构建产物混入，提交剩余源码修复：`feat: complete macOS arm64 app build and verification`。
+-- 
+2.54.0 (Apple Git-157)
+

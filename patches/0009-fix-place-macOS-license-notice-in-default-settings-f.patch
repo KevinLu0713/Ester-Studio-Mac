@@ -1,0 +1,128 @@
+From 1cba58341e2eefa37589b29a647b267a5cee83b8 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 19:27:14 +0800
+Subject: [PATCH 9/9] fix: place macOS license notice in default settings
+ footer and sanitize package
+
+Refinements after real window verification:
+- WorkspaceShell opens modeling/SettingsPanel.tsx for Global Settings rather
+  than the legacy App.tsx help modal; place editionLabel in the footer of
+  SettingsPanel (visible whenever Global Settings is opened) and revert the
+  legacy App.tsx modal change so primary product name and window title stay
+  identical to official Ester Studio v2.2.7.
+- scripts/mac/build-macos-app.mjs: overwrite Resources/electron.icns with the
+  project brand icon before codesigning (packager 20.3.1 skipped custom .icns
+  while looking for modern .icon, leaving CFBundleIconFile=electron.icns).
+- scripts/mac/build-macos-app.mjs: remove all __pycache__ directories and .pyc
+  files from bundled Python inside the .app before signing. pip-generated .pyc
+  embed absolute local build paths in code object filenames; stripping them
+  both avoids leaking local paths and is fine because we launch with -B.
+
+Verification:
+- npm run test:mac: 10 passed, 0 failed; npx tsc --noEmit passes.
+- Privacy scan of changed files and commit messages for local username paths,
+  real name and token/private-key patterns: 0 matches.
+---
+ scripts/mac/build-macos-app.mjs    | 24 ++++++++++++++++++++++++
+ src/web/App.tsx                    | 11 -----------
+ src/web/modeling/SettingsPanel.tsx | 12 +++++++++++-
+ 3 files changed, 35 insertions(+), 12 deletions(-)
+
+diff --git a/scripts/mac/build-macos-app.mjs b/scripts/mac/build-macos-app.mjs
+index 5bee165..36b3e6a 100644
+--- a/scripts/mac/build-macos-app.mjs
++++ b/scripts/mac/build-macos-app.mjs
+@@ -143,7 +143,31 @@ async function main() {
+   const bundledPython = path.join(resourcesDir, 'chemistry-python');
+   fs.rmSync(bundledPython, { recursive: true, force: true });
+   run('ditto', [pythonSource, bundledPython]);
++  run('ditto', [icnsPath, path.join(resourcesDir, 'electron.icns')]);
+   run('ditto', [path.join(root, 'LICENSE.txt'), path.join(resourcesDir, 'LICENSE.txt')]);
++  const removedPyc = (dir => {
++    let count = 0;
++    const stack = [dir];
++    while (stack.length) {
++      const current = stack.pop();
++      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++        const full = path.join(current, entry.name);
++        if (entry.isDirectory()) stack.push(full);
++        else if (entry.isFile() && entry.name.endsWith('.pyc')) { fs.rmSync(full, { force: true }); count += 1; }
++      }
++    }
++    const dirs = [];
++    const dstack = [dir];
++    while (dstack.length) {
++      const current = dstack.pop();
++      for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
++        if (entry.isDirectory()) { dstack.push(path.join(current, entry.name)); if (entry.name === '__pycache__') dirs.push(path.join(current, entry.name)); }
++      }
++    }
++    for (const d of dirs.sort((a, b) => b.length - a.length)) fs.rmSync(d, { recursive: true, force: true });
++    return count;
++  })(bundledPython);
++  log(`Removed ${removedPyc} cached .pyc files from bundled Python to avoid local path leakage`);
+   run('ditto', [path.join(root, 'licenses'), path.join(resourcesDir, 'licenses')]);
+   const xattrResult = spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundle], { cwd: root, stdio: 'ignore' });
+   if (xattrResult.status !== 0) log('Note: xattr quarantine cleanup returned non-zero; continuing');
+diff --git a/src/web/App.tsx b/src/web/App.tsx
+index 8e78c48..4598f74 100644
+--- a/src/web/App.tsx
++++ b/src/web/App.tsx
+@@ -296,16 +296,6 @@ function AppContent({workspaceSurface}:{workspaceSurface?:DocumentWorkspaceSurfa
+ 
+   const [busy, setBusy] = useState(false);
+   const [help, setHelp] = useState(false);
+-  const [editionNotice, setEditionNotice] = useState<string | null>(null);
+-  useEffect(() => {
+-    let active = true;
+-    const desktop = typeof window === 'undefined' ? undefined : window.sciyueDesktop;
+-    if (desktop?.info) void desktop.info().then(info => {
+-      const label = (info as { editionLabel?: unknown })?.editionLabel;
+-      if (active && typeof label === 'string') setEditionNotice(label);
+-    }).catch(() => {});
+-    return () => { active = false; };
+-  }, []);
+   const [modal, setModal] = useState<{ title: string; text: string; action: () => void; label: string } | null>(null);
+   const fileInput = useRef<HTMLInputElement>(null);
+   const importSequence = useRef(0);
+@@ -1690,7 +1680,6 @@ const builderAssignments=useMemo(()=>{const base=(desktopMode?captureDesktopAssi
+         <p>局部整理只移动选中或刚编辑的原子；全分子整理与重建三维需主动操作。二维排版、旋转观察和“按二维图定向”不改变实际坐标。</p>
+         <p>周期读取支持CIF、POSCAR、CP2K INP/restart及配套坐标/包含文件、PDB CRYST1、MOL2 CRYSIN、扩展XYZ晶胞。周期体系允许选区几何编辑与含盒/无盒导出，不执行周期力场或全体系三维重建。未知晶胞、空间群设置和条件宏会报告，不制造盒子或缺失数据。</p>
+         <p>结构在本机处理。{desktopMode?'Ctrl+C/V复制和粘贴模型副本，Ctrl+Z/Y撤销和重做，Ctrl+S选择格式保存。':'通过导出文件保留结构与输入。'}Gaussian输入仍由当前表单生成。</p>
+-        {editionNotice && <p className="edition-notice">{editionNotice}</p>}
+         <button className="button button-primary" onClick={() => setHelp(false)}>知道了<ArrowRight size={15} /></button>
+       </>}
+     </DialogShell>}</>)}
+diff --git a/src/web/modeling/SettingsPanel.tsx b/src/web/modeling/SettingsPanel.tsx
+index cacd6b5..57bd4ce 100644
+--- a/src/web/modeling/SettingsPanel.tsx
++++ b/src/web/modeling/SettingsPanel.tsx
+@@ -94,6 +94,16 @@ export default function SettingsPanel(p:SettingsPanelProps){
+   const [mirrorPolicy,setMirrorPolicy]=useState<NetMirrorPolicy>('auto-cn');
+   const availablePages=updateBridge?pages:pages.filter(([id])=>id!=='update');
+   const [page,setPage]=useState<SettingsPage>(p.navigation?.target.page??p.initialPage??memory.get(owner)?.page??'display'),[font,setFont]=useInterfaceFontSize();
++  const [editionNotice,setEditionNotice]=useState<string|null>(null);
++  useEffect(()=>{
++    let active=true;
++    const desktop=typeof window==='undefined'?undefined:window.sciyueDesktop;
++    if(desktop?.info)void desktop.info().then(info=>{
++      const label=(info as {editionLabel?:unknown})?.editionLabel;
++      if(active&&typeof label==='string')setEditionNotice(label);
++    }).catch(()=>{});
++    return()=>{active=false;};
++  },[]);
+   const [visitedPages,setVisitedPages]=useState<ReadonlySet<SettingsPage>>(()=>new Set([page]));
+   useEffect(()=>{setVisitedPages(prev=>prev.has(page)?prev:new Set([...prev,page]));},[page]);
+   const [connection,setConnection]=useState<PlotSettingsConnection>();
+@@ -212,7 +222,7 @@ export default function SettingsPanel(p:SettingsPanelProps){
+           {view.sciyueDesktop?.syProject&&<WindowsAssociationCard invoke={view.sciyueDesktop.syProject} active={page==='tools'}/>}</>}
+       </InputSettingsStack></section>;})}
+       {p.extra&&page==='tools'&&p.extra}
+-    </InputSettingsLayout></div></div><footer className="sy-settings-footer"><button type="button" onClick={close}>关闭</button></footer>
++    </InputSettingsLayout></div></div><footer className="sy-settings-footer">{editionNotice&&<span className="sy-settings-edition" style={{marginRight:'auto',fontSize:12,opacity:0.85,lineHeight:1.45}}>{editionNotice}</span>}<button type="button" onClick={close}>关闭</button></footer>
+     {migrationBridge&&<V221MigrationDialog open={migrationOpen} bridge={migrationBridge} isPreview={waveAPreview&&!waveADesktop?.v221Migration} ownerDocument={owner} onClose={()=>setMigrationOpen(false)}/>}
+     {handles.map(edge=><div key={edge} className="sy-settings-resize" data-settings-resize={edge} aria-hidden="true"
+       onPointerDown={event=>start(event,edge)} onPointerMove={move} onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop}/>)}
+-- 
+2.54.0 (Apple Git-157)
+

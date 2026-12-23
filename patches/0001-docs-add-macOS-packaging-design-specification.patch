@@ -1,0 +1,119 @@
+From 4bc98c62e63a0e63172154c1d7e62dc7a2c38e56 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 18:19:19 +0800
+Subject: [PATCH 1/9] docs: add macOS packaging design specification
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+背景：
+- 官方 BUILDING.md 只支持 Windows x64 组装链（Inno Setup、PowerShell、DPAPI、Job Object、PE 格式 xTB/GNU 运行时）。
+- desktop/current-runtime.cjs 与 pes-runtime.cjs 强制校验 win32-x64、python.exe、xtb.exe 与 DLL 清单，Mac 无法直接复用官方锁。
+- 本地任务监控依赖 /proc/uptime 与 linux 身份标记，不适合直接跑 macOS 本地任务，但 SSH 通道在远端 Linux 执行探针，不受本机平台限制。
+
+确定的方案与边界：
+- 目标：Apple Silicon (arm64) 本机自用 .app，ad-hoc 签名，不做 Apple 公证。
+- 架构：Electron 44.7.0（asar=false）+ 内嵌 CPython 3.12 arm64（rdkit/numpy/scipy/ase/spglib）+ 最小 darwin 分支绕过 Windows 锁。
+- 支持范围：本地界面/项目管理、RDKit 2D/3D 建模与成键识别、基础晶体操作、结果文件可视化、SSH 提交远程 Linux 计算。
+- 不在首期范围：本地 PES/神经网络势、官方 win-x64 xTB 锁、OCR Windows 模型环境、DPAPI 与 Windows 更新器。
+- 工程约束：从易到难执行；同一移植报错最多重试 2–3 轮后停下汇报；所有源码改动仅在 process.platform === "darwin" 分支生效。
+---
+ .../2026-12-23-macos-app-packaging-design.md  | 86 +++++++++++++++++++
+ 1 file changed, 86 insertions(+)
+ create mode 100644 docs/superpowers/specs/2026-12-23-macos-app-packaging-design.md
+
+diff --git a/docs/superpowers/specs/2026-12-23-macos-app-packaging-design.md b/docs/superpowers/specs/2026-12-23-macos-app-packaging-design.md
+new file mode 100644
+index 0000000..674faf9
+--- /dev/null
++++ b/docs/superpowers/specs/2026-12-23-macos-app-packaging-design.md
+@@ -0,0 +1,86 @@
++# Ester Studio v2.2.7 macOS 本机自用打包设计
++
++日期：2026-12-23
++
++## 1. 目标与范围
++
++- 目标产物：`release/mac-arm64/Ester Studio.app`（Apple Silicon arm64，ad-hoc 签名，本机双击可用）及对应 zip 备份包。
++- 范围内功能：
++  - Mac 本地界面、项目管理、2D/3D 建模、RDKit 成键识别与 3D 生成、基础晶体建模操作。
++  - 结果文件导入与可视化（含 `.cub` 格点等）。
++  - SSH 连接远程 Linux 服务器/超算，提交、监控并取回 Gaussian / ORCA 计算（依赖远端 Linux 环境；实机 SSH 端到端验证需要用户提供服务器）。
++- 明确不在首期范围：
++  - Windows 内置 PES / 神经网络势（`win32-x64` 平台锁与 PyTorch/CUDA 生态）。
++  - 官方 `win-x64` xTB 便携运行时锁（不禁止后续单独适配 Mac 原生 xTB）。
++  - 本地 OCR Windows Python 模型环境、Windows Job Object / DPAPI、Windows 自动更新与便携槽位迁移。
++  - 上述不支持的功能在 Mac 下不得导致应用启动崩溃，应保留原有错误或返回明确平台不支持提示。
++- 构建约束（用户指令）：
++  - 从易到难推进，先通界面与 Electron 壳，再通内嵌 Python 建模，最后完成 `.app` 打包与验收。
++  - 同一移植报错最多尝试 2–3 轮修复；遇到超困难或 Windows 深层原生耦合问题，停止死磕，隔离记录并交由用户审阅。
++  - 可使用子智能体（模型 `kimi-code/k3.2-flash`）分担独立文件任务，主智能体统一验收和 Git 提交。
++
++## 2. 运行时与目录架构
++
++### 2.1 `.app` 布局
++
++```text
++Ester Studio.app/Contents/
++├── MacOS/Ester Studio              # Electron arm64 可执行文件
++├── Resources/
++│   ├── app/                        # package.json、dist/、desktop/、licenses/ 等运行必需文件
++│   ├── chemistry-python/           # 内嵌 CPython 3.12 (macOS arm64) + rdkit/numpy/scipy/ase/spglib
++│   └── licenses/                   # 许可证与第三方声明
++└── Frameworks/                     # Electron 框架与内置动态库
++```
++
++- bundle id：`studio.ester.desktop`。
++- 用户数据目录：`~/Library/Application Support/Ester Studio/` 下的版本化子目录（复用现有 `prepareVersionProfile` 思路），缓存、日志、临时目录放入标准 macOS 用户目录树，绝不写入 `.app` 内部。
++
++### 2.2 数据流
++
++- 本地建模：渲染进程 → 现有 IPC → `chemistryRuntime`（`darwin` 打包分支返回内嵌 `python3` + `-B -X utf8` + `engine.py` 绝对路径）→ 子进程输出 JSON。
++- 格点/表面入口（`--surface`）：`darwin` 下同样调用 `engine.py --surface`（源码实际存在 `surface_worker.py`，原 `surfaceRuntime` 在打包分支引用的 `desktop/chemistry/portable_surface.py` 不存在）。
++- Python 子进程环境隔离：移除外部 `PYTHONPATH`，设 `PYTHONNOUSERSITE=1`，不回退到系统 Conda 或 Windows 锁文件。
++- 远程 SSH：使用项目现有 `ssh2` transport 与远端 POSIX runner（远端为 Linux，远端 `/proc` 探针在远端执行，与 Mac 本机无关）。
++
++## 3. 最小源码改动（均用 `process.platform === 'darwin'` 保护）
++
++1. `desktop/main.cjs`
++   - `app.isPackaged && process.platform === 'darwin'` 时，不调用 `resolveInstalledLayout` / `resolvePortableLayout` / `createPortableProfile`，改用标准 `app.getPath('userData')`（设置版本化目录）并跳过仅 Windows 便携版适用的 `inspectPortableUpdate`、`migrateUpdateProfile`、便携启动票据断言等启动分支。
++   - `darwin` 下 `programRoot` 指向 `process.resourcesPath`（保证许可证等读取路径正确）。
++   - 若启动链路上还有其他顶层 Windows 文件/签名断言（如 OCR runtime、MCP DPAPI、依赖证明 `dependencies.json`），在 `darwin` 下最小跳过或降级为 `null`/未安装状态，并逐项在提交说明中列出。
++2. `desktop/runtime.cjs`
++   - 新增 darwin 打包分支：定位 `process.resourcesPath/chemistry-python/bin/python3`（兼容 `bin/python3.12`）与 `appPath/desktop/chemistry/engine.py`，校验存在后返回 Python 启动参数与环境。
++   - `surfaceRuntime` 在 `darwin` 下走 `chemistryRuntime` 追加 `--surface`，不走 `resolvePesRuntime`。
++3. 按需触碰的其他文件：只在实跑证明存在顶层启动阻断时才改，并严格限制在 `darwin` 分支。
++
++## 4. 构建链与脚本
++
++- 包管理：使用现有 `package-lock.json` 执行 `npm ci`（网络慢时可用 npmmirror registry / Electron mirror，不篡改依赖版本）。新增 devDependency：`@electron/packager`（如重编译 `node-pty` 需要则加 `@electron/rebuild`）。
++- Node 版本：先测本机 Node `22.23.1`；若 `npm run build` 或运行准备脚本要求 Node 24 / `node:zlib` zstd，下载项目私有 Node 24 arm64 到 `.local/macos-cache/node24/` 使用，不改系统全局 Node。
++- 前端与 preload 准备：执行跨平台必需步骤（`prepare-preload.mjs`、`3dmol-bond-primitives.cjs`、前端 `tsc --noEmit && vite build` 等）；若 `prepare:runtime` 内含 Windows 专属脚本，在 Mac 构建脚本中拆分调用跨平台子集或加 `darwin` 保护。
++- 内嵌 Python：
++  - 使用固定版本、固定 SHA-256 的 python-build-standalone CPython 3.12 macOS arm64 包，支持 `ghfast.top` 镜像回退。
++  - 用 `pip` 安装并解析 `numpy`、`scipy`、`rdkit`、`ase`、`spglib`（不装 PyTorch），确定版本后固化为 `scripts/mac/python-requirements-macos-arm64.txt`。
++  - 幂等缓存目录：`.local/macos-cache/python-runtime/`。
++- `node-pty`：仅在 MCP 终端 worker 惰性加载。打包时尝试为 Electron 44.7.0 arm64 重编译；失败不阻断 `.app` 产出，仅终端功能提示不可用。
++- 图标：用 `sips` + `iconutil` 从项目现有 PNG 图标生成 `.icns`。
++- 打包入口：`scripts/mac/build-macos-app.mjs`，`package.json` 增加 `build:mac` 脚本。
++  - 必须设置 `asar: false`，让 `desktop/chemistry/*.py` 以真实磁盘路径存在，供外部 Python 子进程直接读取。
++  - 配置 `ignore` 排除 `.git`、`.local`、`release`、`docs/superpowers`、`portal` 以及 `third-party/corresponding-sources`、`third-party/build-inputs` 等大体积源码/构建归档（许可证读取的顶层 `licenses/` 必须保留），并由 packager 裁剪 devDependencies。
++  - 产物输出到 `release/mac-arm64/`，`release/`、`.local/` 加入 `.gitignore`。
++  - 先签内嵌 Python 内所有 Mach-O `.dylib` / `.so` 与可执行文件，再 ad-hoc `codesign --force --sign -` 签外层 `.app`（避免破坏嵌套签名）。
++  - 用 `ditto -c -k --keepParent` 生成 zip。
++
++## 5. 错误处理
++
++- `darwin` 下内嵌 Python 或 `engine.py` 缺失时，抛出带明确路径的错误，不进入 `developmentNative`（其强制断言 `win32-x64`）。
++- 所有修改保持 Windows 原有分支语义不变。
++- 远程 SSH 实机提交若因缺少服务器/账号未能验证，如实标记“未实机验证”，不伪造成功结论。
++
++## 6. 验收标准
++
++1. `npm run build:mac` 可重复执行成功，产出 `.app` 与 zip；`codesign --verify --deep --strict` 通过；`lipo -info` 确认主程序与内嵌 Python 为 arm64。
++2. 干净环境（`env -i PATH=/usr/bin:/bin`）下，内嵌 Python 执行 `engine.py --capabilities` 成功，并完成一次最小 RDKit 3D 结构生成或成键识别请求。
++3. 通过 Playwright Electron API 启动打包后的 `.app`：窗口正常渲染非白屏、无启动即崩溃、用户数据落在 `~/Library/Application Support/` 下且 `.app` 内无运行时新增文件。
++4. 代码、脚本、依赖锁与设计文档分开提交到 Git，工作区最终无未预期的构建产物混入。
+-- 
+2.54.0 (Apple Git-157)
+

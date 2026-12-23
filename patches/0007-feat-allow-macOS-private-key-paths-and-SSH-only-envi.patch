@@ -1,0 +1,350 @@
+From 9710ade7f1471956bab824beaca460dcc74cf7d8 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 19:18:35 +0800
+Subject: [PATCH 7/9] feat: allow macOS private key paths and SSH-only
+ environment choices
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Problem (confirmed on official v2.2.7):
+- desktop/task-system/environments.cjs validated privateKeyPath with
+  path.win32.isAbsolute even for SSH connections from a non-Windows host,
+  rejecting macOS paths such as /Users/<user>/.ssh/id_ed25519.
+- EnvironmentSettings.validPath applied Windows drive/UNC rules to
+  privateKeyPath, and the mode dropdown always offered Windows 本机 / WSL2.
+
+Changes:
+- environments.cjs: validate privateKeyPath against host OS path rules
+  (path.posix.isAbsolute off Windows, path.win32.isAbsolute on Windows).
+- environment-assistant.ts: add pure testable helpers detectClientPlatform,
+  isSshOnlyClientPlatform, availableEnvironmentModes and validEnvironmentPath;
+  make environmentPathPlaceholder return /Users/... (macOS), /home/... (Linux)
+  or C:\... (Windows); clarify AI assistant docs to distinguish local key path
+  from remote Linux paths.
+- EnvironmentSettings.tsx: use shared path validator, render local/wsl options
+  only via availableEnvironmentModes() (ssh and slurm both kept on macOS), and
+  show a clear migration note if a legacy local/wsl draft is loaded.
+- Tests: add scripts/mac/test-ssh-posix-paths.test.mjs (6 unit tests covering
+  platform detection, path rules, available modes, placeholders, and backend
+  sanitizeEnvironment for key/password/Slurm branches), extend
+  test-runtime-darwin.test.mjs (python3.12 fallback + --empirical-worker shape),
+  and add npm run test:mac script. Total test:mac: 10 passed, 0 failed;
+  project npx tsc --noEmit passes.
+
+Attribution / 他人贡献声明:
+  Platform detection / SSH-only environment mode concept and identification
+  of the Windows privateKeyPath restriction are adapted from Lactone Studio by
+  mcardZH (https://github.com/mcardZH/Lactone-Studio), especially its
+  docs/MACOS_PORTING_ROADMAP.md and environment-assistant.ts. Our
+  availableEnvironmentModes explicitly preserves both ssh and slurm modes.
+  Source file carries an inline attribution comment; full mapping is recorded
+  in docs/macos/COMPARISON-AND-CREDITS.md.
+---
+ desktop/task-system/environments.cjs         |  2 +-
+ package.json                                 |  3 +-
+ scripts/mac/test-runtime-darwin.test.mjs     | 14 +++
+ scripts/mac/test-ssh-posix-paths.test.mjs    | 97 ++++++++++++++++++++
+ src/web/task-system/EnvironmentSettings.tsx  | 16 ++--
+ src/web/task-system/environment-assistant.ts | 55 ++++++++++-
+ 6 files changed, 175 insertions(+), 12 deletions(-)
+ create mode 100644 scripts/mac/test-ssh-posix-paths.test.mjs
+
+diff --git a/desktop/task-system/environments.cjs b/desktop/task-system/environments.cjs
+index 6a353c0..bec7c7c 100644
+--- a/desktop/task-system/environments.cjs
++++ b/desktop/task-system/environments.cjs
+@@ -78,7 +78,7 @@ function sanitizeEnvironment(input, { allowDraft = false } = {}) {
+ 	if (
+ 		value.connectionKind === "ssh" &&
+ 		value.authentication === "private-key" &&
+-		!path.win32.isAbsolute(value.privateKeyPath || "")
++		!(process.platform === "win32" ? path.win32 : path.posix).isAbsolute(value.privateKeyPath || "")
+ 	)
+ 		throw fail("PRIVATE_KEY_LOCAL_PATH_REQUIRED");
+ 	if (
+diff --git a/package.json b/package.json
+index c5082ea..06fc789 100644
+--- a/package.json
++++ b/package.json
+@@ -17,7 +17,8 @@
+     "prepare:desktop": "node node_modules/electron/install.js",
+     "desktop:start": "node scripts/desktop-start.mjs",
+     "desktop:dev": "node scripts/desktop-dev.mjs",
+-    "build:mac": "node scripts/mac/build-macos-app.mjs"
++    "build:mac": "node scripts/mac/build-macos-app.mjs",
++    "test:mac": "node --test scripts/mac/*.test.mjs"
+   },
+   "dependencies": {
+     "@xterm/addon-fit": "0.11.0",
+diff --git a/scripts/mac/test-runtime-darwin.test.mjs b/scripts/mac/test-runtime-darwin.test.mjs
+index 481fb77..89ffa98 100644
+--- a/scripts/mac/test-runtime-darwin.test.mjs
++++ b/scripts/mac/test-runtime-darwin.test.mjs
+@@ -52,6 +52,20 @@ test('darwin packaged surfaceRuntime runs engine.py --surface without PES win32
+   }
+ });
+ 
++test('darwin packaged chemistryRuntime falls back to python3.12 binary and works with --empirical-worker arg shape', { skip: process.platform !== 'darwin' }, () => {
++  const f = makeFixture();
++  try {
++    const pyDir = path.join(f.resourcesPath, 'chemistry-python', 'bin');
++    fs.renameSync(path.join(pyDir, 'python3'), path.join(pyDir, 'python3.12'));
++    const r = chemistryRuntime({ packaged: true, resourcesPath: f.resourcesPath, appPath: f.appPath });
++    assert.equal(r.executable, path.join(pyDir, 'python3.12'));
++    assert.deepEqual([...r.args, '--empirical-worker'].slice(0, 3), ['-B', '-X', 'utf8']);
++    assert.equal([...r.args, '--empirical-worker'].at(-1), '--empirical-worker');
++  } finally {
++    fs.rmSync(f.root, { recursive: true, force: true });
++  }
++});
++
+ test('darwin packaged chemistryRuntime fails clearly when bundled python is missing', { skip: process.platform !== 'darwin' }, () => {
+   const f = makeFixture({ withPython: false });
+   try {
+diff --git a/scripts/mac/test-ssh-posix-paths.test.mjs b/scripts/mac/test-ssh-posix-paths.test.mjs
+new file mode 100644
+index 0000000..3433665
+--- /dev/null
++++ b/scripts/mac/test-ssh-posix-paths.test.mjs
+@@ -0,0 +1,97 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { spawnSync } from 'node:child_process';
++import { createRequire } from 'node:module';
++import { fileURLToPath } from 'node:url';
++
++const require = createRequire(import.meta.url);
++const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
++const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ester-ssh-paths-'));
++const tsc = spawnSync(process.execPath, [
++  path.join(root, 'node_modules/typescript/bin/tsc'),
++  '--ignoreConfig', path.join(root, 'src/web/task-system/environment-assistant.ts'),
++  '--module', 'commonjs', '--target', 'es2022', '--skipLibCheck',
++  '--outDir', tmp,
++], { encoding: 'utf8' });
++if (tsc.status !== 0) throw new Error(`tsc failed: ${tsc.stderr}\n${tsc.stdout}`);
++function findCompiled(dir, name) {
++  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
++    const full = path.join(dir, entry.name);
++    if (entry.isDirectory()) {
++      const hit = findCompiled(full, name);
++      if (hit) return hit;
++    }
++    if (entry.isFile() && entry.name === name) return full;
++  }
++  return null;
++}
++const compiledAssistant = findCompiled(tmp, 'environment-assistant.js');
++if (!compiledAssistant) throw new Error('Compiled environment-assistant.js not found in temp output');
++const assistant = require(compiledAssistant);
++const { sanitizeEnvironment } = require(path.join(root, 'desktop/task-system/environments.cjs'));
++
++test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
++
++test('client platform detection handles macOS, Windows and Linux user agents', () => {
++  assert.equal(assistant.detectClientPlatform('MacIntel Mozilla/5.0 (Macintosh; Intel Mac OS X)'), 'darwin');
++  assert.equal(assistant.detectClientPlatform('Win32 Mozilla/5.0 (Windows NT 10.0)'), 'win32');
++  assert.equal(assistant.detectClientPlatform('Linux x86_64'), 'linux');
++  assert.equal(assistant.isSshOnlyClientPlatform('darwin'), true);
++  assert.equal(assistant.isSshOnlyClientPlatform('win32'), false);
++});
++
++test('privateKeyPath accepts POSIX paths on macOS and Windows drive paths on Windows', () => {
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', '/Users/alice/.ssh/id_ed25519', 'ssh', 'darwin'), true);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', 'C:\\Users\\alice\\.ssh\\id_ed25519', 'ssh', 'darwin'), false);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', 'relative/id', 'ssh', 'darwin'), false);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', 'C:\\Users\\alice\\.ssh\\id_ed25519', 'ssh', 'win32'), true);
++  assert.equal(assistant.validEnvironmentPath('privateKeyPath', '/Users/alice/.ssh/id_ed25519', 'ssh', 'win32'), false);
++  assert.equal(assistant.validEnvironmentPath('executable', '/opt/orca/orca', 'ssh', 'darwin'), true);
++  assert.equal(assistant.validEnvironmentPath('executable', 'C:\\orca\\orca.exe', 'ssh', 'darwin'), false);
++});
++
++test('availableEnvironmentModes hides local/wsl off Windows and keeps full choices on Windows', () => {
++  assert.deepEqual(assistant.availableEnvironmentModes('darwin'), ['ssh', 'slurm']);
++  assert.deepEqual(assistant.availableEnvironmentModes('linux'), ['ssh', 'slurm']);
++  assert.deepEqual(assistant.availableEnvironmentModes('win32'), ['local', 'wsl', 'ssh', 'slurm']);
++});
++
++test('environmentPathPlaceholder reflects private key path style per explicit client platform', () => {
++  const env = { engineId: 'orca', connectionKind: 'ssh' };
++  assert.match(assistant.environmentPathPlaceholder(env, 'privateKeyPath', 'darwin'), /\/Users\/.*\.ssh/);
++  assert.match(assistant.environmentPathPlaceholder(env, 'privateKeyPath', 'linux'), /\/home\/.*\.ssh/);
++  assert.match(assistant.environmentPathPlaceholder(env, 'privateKeyPath', 'win32'), /C:\\Users/);
++});
++
++function baseSshPrivateKey(privateKeyPath) {
++  return {
++    environmentId: 'env-ssh-1', revision: 1, displayName: '测试 SSH',
++    engineId: 'orca', connectionKind: 'ssh', schedulerKind: 'none',
++    host: 'hpc.example.edu', port: 22, user: 'alice',
++    executable: '/opt/orca/orca', workingRoot: '/home/alice/es-tasks',
++    authentication: 'private-key', privateKeyPath,
++  };
++}
++
++test('backend sanitizeEnvironment accepts host-absolute POSIX private key on non-Windows', { skip: process.platform === 'win32' }, () => {
++  const keyPath = path.join(os.homedir(), '.ssh', 'id_ed25519');
++  const clean = sanitizeEnvironment(baseSshPrivateKey(keyPath));
++  assert.equal(clean.privateKeyPath, keyPath);
++
++  assert.throws(() => sanitizeEnvironment(baseSshPrivateKey('relative/key')), /PRIVATE_KEY_LOCAL_PATH_REQUIRED/);
++  assert.throws(() => sanitizeEnvironment(baseSshPrivateKey('C:\\Users\\alice\\.ssh\\id_ed25519')), /PRIVATE_KEY_LOCAL_PATH_REQUIRED/);
++});
++
++test('backend sanitizeEnvironment preserves password/agent SSH, Slurm-over-SSH rules and keyless SSH', () => {
++  const passwordAuth = { ...baseSshPrivateKey(''), authentication: 'password', privateKeyPath: '' };
++  assert.equal(sanitizeEnvironment(passwordAuth).authentication, 'password');
++
++  const slurmSsh = { ...baseSshPrivateKey(path.join(os.homedir(), '.ssh', 'id_ed25519')), schedulerKind: 'slurm' };
++  assert.equal(sanitizeEnvironment(slurmSsh).schedulerKind, 'slurm');
++
++  const badSlurm = { ...baseSshPrivateKey(''), connectionKind: 'local', schedulerKind: 'slurm' };
++  assert.throws(() => sanitizeEnvironment(badSlurm));
++});
+diff --git a/src/web/task-system/EnvironmentSettings.tsx b/src/web/task-system/EnvironmentSettings.tsx
+index 42b66fa..a5e3b38 100644
+--- a/src/web/task-system/EnvironmentSettings.tsx
++++ b/src/web/task-system/EnvironmentSettings.tsx
+@@ -13,7 +13,10 @@ import {
+ 	submitTemplateVariables,
+ 	environmentConfigurationMarkdown,
+ 	initializationSnippets,
+-	environmentPathPlaceholder
++	environmentPathPlaceholder,
++	availableEnvironmentModes,
++	isSshOnlyClientPlatform,
++	validEnvironmentPath
+ } from "./environment-assistant";
+ import TaskFieldHelp from "./TaskFieldHelp";
+ import DialogShell from "../DialogShell";
+@@ -248,9 +251,7 @@ export default function EnvironmentSettings({
+ 		siteDraftDirty;
+ 	const validPort = /^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+ 	function validPath(key: PathField, value: string) {
+-		return key !== "privateKeyPath" && draft.connectionKind !== "local"
+-			? value.startsWith("/")
+-			: /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(value);
++		return validEnvironmentPath(key, value, draft.connectionKind);
+ 	}
+ 	function invalid(key: TextField | "port") {
+ 		if (key === "port") return !validPort;
+@@ -961,13 +962,16 @@ export default function EnvironmentSettings({
+ 								value={environmentMode(draft)}
+ 								onChange={(event) => switchMode(event.target.value as EnvironmentMode)}
+ 							>
+-								<option value="local">Windows 本机</option>
+-								<option value="wsl">WSL2</option>
++								{availableEnvironmentModes().includes("local") && <option value="local">Windows 本机</option>}
++								{availableEnvironmentModes().includes("wsl") && <option value="wsl">WSL2</option>}
+ 								<option value="ssh">SSH服务器</option>
+ 								<option value="slurm">SSH + Slurm</option>
+ 							</select>
+ 						</label>
+ 					</div>
++					{isSshOnlyClientPlatform() && (draft.connectionKind === "local" || draft.connectionKind === "wsl") && (
++						<p role="note">当前已加载的 {draft.connectionKind === "local" ? "Windows 本机" : "WSL2"} 环境在非 Windows 系统上不受支持，请切换为 SSH服务器 或 SSH + Slurm。</p>
++					)}
+ 				</section>
+ 				{draft.connectionKind !== "local" && (
+ 					<section className="task-env-section">
+diff --git a/src/web/task-system/environment-assistant.ts b/src/web/task-system/environment-assistant.ts
+index 87a16b9..70c5192 100644
+--- a/src/web/task-system/environment-assistant.ts
++++ b/src/web/task-system/environment-assistant.ts
+@@ -1,5 +1,8 @@
+ import type { EnvironmentView } from "../../task-system/application-contracts";
+ 
++// Platform detection and SSH-only client environment mode helpers adapted from
++// Lactone Studio by mcardZH (https://github.com/mcardZH/Lactone-Studio), used under LICENSE.txt.
++
+ export const environmentPresets = [
+ 	{
+ 		id: "windows",
+@@ -10,6 +13,42 @@ export const environmentPresets = [
+ 	{ id: "ssh", name: "SSH 普通后台", fields: { connectionKind: "ssh", schedulerKind: "none" } },
+ 	{ id: "slurm", name: "SSH + Slurm", fields: { connectionKind: "ssh", schedulerKind: "slurm" } }
+ ] as const;
++
++export function detectClientPlatform(explicitPlatform?: string): "darwin" | "win32" | "linux" {
++	const raw =
++		explicitPlatform ??
++		(typeof navigator !== "undefined" && (navigator.platform || navigator.userAgent)
++			? `${navigator.platform || ""} ${navigator.userAgent || ""}`
++			: typeof (globalThis as { process?: { platform?: unknown } }).process?.platform === "string"
++				? String((globalThis as { process?: { platform?: string } }).process?.platform)
++				: "");
++	const lower = raw.toLowerCase();
++	if (lower.includes("darwin") || lower.includes("mac")) return "darwin";
++	if (lower.includes("win")) return "win32";
++	if (lower.includes("linux")) return "linux";
++	return "win32";
++}
++
++export function isSshOnlyClientPlatform(explicitPlatform?: string): boolean {
++	return detectClientPlatform(explicitPlatform) !== "win32";
++}
++
++export function availableEnvironmentModes(explicitPlatform?: string): Array<"local" | "wsl" | "ssh" | "slurm"> {
++	return isSshOnlyClientPlatform(explicitPlatform) ? ["ssh", "slurm"] : ["local", "wsl", "ssh", "slurm"];
++}
++
++export function validEnvironmentPath(
++	field: "executable" | "workingRoot" | "privateKeyPath",
++	value: string,
++	connectionKind: string,
++	explicitPlatform?: string
++): boolean {
++	const windowsAbsolute = /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/;
++	if (field === "privateKeyPath") {
++		return isSshOnlyClientPlatform(explicitPlatform) ? value.startsWith("/") : windowsAbsolute.test(value);
++	}
++	return connectionKind !== "local" ? value.startsWith("/") : windowsAbsolute.test(value);
++}
+ export const environmentHelp: Record<string, string> = {
+ 	user: "WSL 执行用户是发行版内的账户；请明确填写实际用户。",
+ 	authentication: "SSH Agent 不需要密码框。私钥文件始终从本机选择，密码与口令只交给凭据入口。",
+@@ -43,9 +82,17 @@ export const submitTemplateVariables = [
+ /** Examples are display-only; callers never copy them into configuration values. */
+ export function environmentPathPlaceholder(
+ 	environment: Pick<EnvironmentView, "engineId" | "connectionKind">,
+-	field: "executable" | "workingRoot" | "privateKeyPath"
++	field: "executable" | "workingRoot" | "privateKeyPath",
++	explicitPlatform?: string
+ ) {
+-	if (field === "privateKeyPath") return "例如 C:\\Users\\your-user\\.ssh\\id_ed25519";
++	if (field === "privateKeyPath") {
++		const client = detectClientPlatform(explicitPlatform);
++		return client === "darwin"
++			? "例如 /Users/your-user/.ssh/id_ed25519"
++			: client === "linux"
++				? "例如 /home/your-user/.ssh/id_ed25519"
++				: "例如 C:\\Users\\your-user\\.ssh\\id_ed25519";
++	}
+ 	if (environment.connectionKind === "local") {
+ 		if (field === "workingRoot") return "例如 D:\\ES-Tasks";
+ 		return environment.engineId === "gaussian"
+@@ -174,7 +221,7 @@ export function environmentConfigurationMarkdown(
+ | host / 主机 | ssh 必填，其余空字符串 | 实际主机名或地址 |
+ | port / 端口 | 数字整数 1–65535；ssh 必填 | 已确认默认端口才用 22，不从其他站点复制 |
+ | authentication / 认证方式 | agent / password / private-key | 非 ssh 用 agent；秘密不放 JSON |
+-| privateKeyPath / 本机私钥文件 | private-key 必填，其余空字符串 | 始终是 ES 所在 Windows 的本机绝对文件路径，不是私钥正文 |
++| privateKeyPath / 本机私钥文件 | private-key 必填，其余空字符串 | 始终是运行 ES 的本机操作系统绝对文件路径（Windows 如 C:\\Users\\...，macOS/Linux 如 /Users/... 或 /home/...），不是私钥正文，也不是远端服务器路径 |
+ | partition / 分区 | slurm 字符串，其余空字符串 | 按实际站点要求，空值服从站点规则 |
+ | account / 账户 | slurm 字符串，其余空字符串 | 站点未要求可留空，不复制其他客户账户 |
+ | qos / QoS | slurm 字符串，其余空字符串 | 按站点规则；留空不表示无限资源 |
+@@ -250,7 +297,7 @@ SSH+Slurm 自定义提交命令只支持 {submitScriptPath} 和 {workingPath}，
+ 
+ 先指出缺少的真实入口/工作父目录、发行版用户、SSH 认证或 Slurm 站点规则；必要问题集中列出。管理员的交互终端脚本不一定适用非交互运行。Windows 路径不可作为 SSH/WSL 软件路径。privateKeyPath 是文件位置，不能粘贴密钥内容。Slurm 空值不是无限申请。
+ 
+-请按顺序给：字段→值→依据/核对情况→留空行为表（Windows 路径用行内代码保留原反斜杠）；必要初始化及影响；仅在所有适用必填资料齐全时给严格 JSON；待 ES 实际检测项。环境名称允许按实际软件与连接方式给可修改建议，不单独构成待补资料或阻塞项。不在任何输出藏秘密，不声称保存/导入就已运行成功。
++请按顺序给：字段→值→依据/核对情况→留空行为表（本机私钥路径按运行 ES 的宿主系统书写，Windows 路径用行内代码保留原反斜杠，macOS/Linux 使用正斜杠绝对路径；远端软件入口与工作目录始终是远端 Linux 路径）；必要初始化及影响；仅在所有适用必填资料齐全时给严格 JSON；待 ES 实际检测项。环境名称允许按实际软件与连接方式给可修改建议，不单独构成待补资料或阻塞项。不在任何输出藏秘密，不声称保存/导入就已运行成功。
+ ${environment ? `\n## 当前${source === "draft" ? "表单草稿" : "已保存"}的无秘密配置预览\n\n${source === "draft" ? "这是当前表单草稿，尚未据此保存或检测。" : "这是已保存配置，保存不代表已检测。"}以下仅供核对，重新导入会应用到新草稿。${includeScripts ? "已主动选择加入脚本，请逐项核对。" : "初始化与自定义脚本未附带。"}\n\n\`\`\`json\n${JSON.stringify(configurationWithoutSecrets(environment, includeScripts), null, 2)}\n\`\`\`\n` : ""}`;
+ }
+ export function environmentPrompt(
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,358 @@
+From f98f380c3dffded7240c9ffbbb89f70406adfc06 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 19:18:35 +0800
+Subject: [PATCH 8/9] feat: package macOS DMG with file associations and
+ license attribution notices
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Changes:
+- scripts/mac/build-macos-app.mjs:
+  * add extendInfo UTI declarations (UTExportedTypeDeclarations +
+    CFBundleDocumentTypes) so double-clicking .es (Editor) or .sy (Viewer)
+    project files can open Ester Studio on macOS;
+  * produce Ester-Studio-v2.2.7-kmac.1-mac-arm64.{zip,dmg} in release/mac-arm64/;
+  * build .dmg via native hdiutil UDZO with /Applications symlink and a detailed
+    安装说明.txt containing install steps, feature boundaries and the LICENSE.txt
+    Section 7 non-official notice and attribution (no Apple notarization needed
+    for local/self use; ad-hoc codesign applied to the DMG too).
+- desktop/main.cjs: expose editionLabel through sciyueDesktop.info() only on
+  darwinPackaged, while keeping window title and sidebar version label identical
+  to official Ester Studio v2.2.7 per user preference.
+- src/web/App.tsx: display editionLabel in the existing "使用说明与支持范围"
+  (help/about) dialog when present on macOS, satisfying LICENSE.txt Section 7
+  visibility in program info without altering the primary product name.
+- README.md: replace snapshot header with the port README whose H1 remains
+  Ester Studio and whose Section 7 notice block names modifier KevinLu0713, build
+  identifier 2.2.7-kmac.1, source URL and original author Zixuan Zhang; add test
+  and build commands, scope boundaries and explicit contributor credits.
+- docs/macos/COMPARISON-AND-CREDITS.md: detailed objective comparison table of
+  Lactone Studio v2.2.1-lactone.1 vs this v2.2.7 port, itemized borrowed ideas
+  and attribution sources, and citation reminders. Preserve original snapshot
+  README verbatim in docs/macos/UPSTREAM-SNAPSHOT-README.md.
+
+Attribution / 他人贡献声明:
+  - DMG layout (/Applications symlink, install notes, hdiutil UDZO) and the
+    .es/.sy association idea reference Lactone Studio scripts/release/
+    package-macos.mjs and MACOS_PORTING_ROADMAP.md by mcardZH.
+  - Section 7 notice and citation block structure modeled after Lactone README.
+  - Original Ester Studio copyright belongs to Zixuan Zhang; all notices retained.
+---
+ README.md                              | 69 +++++++++++++++++---------
+ desktop/main.cjs                       |  3 +-
+ docs/macos/COMPARISON-AND-CREDITS.md   | 56 +++++++++++++++++++++
+ docs/macos/UPSTREAM-SNAPSHOT-README.md | 26 ++++++++++
+ scripts/mac/build-macos-app.mjs        | 57 ++++++++++++++++++++-
+ src/web/App.tsx                        | 11 ++++
+ 6 files changed, 197 insertions(+), 25 deletions(-)
+ create mode 100644 docs/macos/COMPARISON-AND-CREDITS.md
+ create mode 100644 docs/macos/UPSTREAM-SNAPSHOT-README.md
+
+diff --git a/README.md b/README.md
+index 7241336..3ba0213 100644
+--- a/README.md
++++ b/README.md
+@@ -1,26 +1,49 @@
+-# Ester Studio (ES) source snapshot
++# Ester Studio
+ 
+-Ester Studio (ES), formerly SY-Studio/SciYue, uses `.es` project indexes for
+-opening and saving projects. This snapshot contains the product and build
+-source. Its `source-export-manifest.json`
+-binds the actual source commit and exact exported files, including explicitly
+-documented build-only transformations. It contains no development history,
+-private scientific test corpus, developer state or internal acceptance receipts.
++本分支提供基于官方 **Ester Studio v2.2.7** 源码构建的 **macOS（Apple Silicon / arm64）社区移植版本**，界面主名称与官方保持一致（`Ester Studio`）。
+ 
+-Read [BUILDING.md](BUILDING.md) for the complete local build route. Project terms
+-are in the root `LICENSE.txt`; exact third-party notices, source and build
+-materials are indexed in `licenses/`. The acquisition contract is build material,
+-not permission to redistribute a third-party component. A successful local build
+-does not establish scientific validation, a tested Windows support matrix or
+-approval for publication. Gaussian, ORCA, Multiwfn and g-xTB are external
+-user-selected programs. Download g-xTB from its official
+-[release page](https://github.com/grimme-lab/g-xtb/releases), retain the DLLs
+-from the same archive, and select its `bin/xtb.exe` in Settings. Only actions
+-that require an unconfigured external program are unavailable. Existing results
+-remain readable without that program. The source and portable attachments do
+-not distribute the g-xTB executable or its exclusive runtime.
++> **许可证声明（依据 `LICENSE.txt` 第七条）**
++> - **版本性质**：非官方修改版（Unofficial Modified Version）。本版本由社区独立修改与打包，**未获得原始作者审核、科学验证、支持或商业认可**。
++> - **修改者与标识**：GitHub 用户 [`KevinLu0713`](https://github.com/KevinLu0713)，修改构建标识 `2.2.7-kmac.1`（基线官方版本 `v2.2.7`）。
++> - **对应源码与构建说明**：<https://github.com/KevinLu0713/Ester-Studio-Mac>
++> - **原作者与官方项目**：Ester Studio 由 **Zixuan Zhang** 开发并持有版权（官方仓库 <https://github.com/Ahey1/Ester-Studio>，许可联系邮箱 `ddwz@sciyue.cn`；官方 v2.2.7 发布页 <https://github.com/Ahey1/Ester-Studio/releases/tag/v2.2.7>）。
+ 
+-Current PES source/build/re-link materials are indexed by
+-`third-party/pes-corresponding-source-index.json`. The root application license
+-does not replace third-party library rights or the modification/debugging
+-exceptions described in `licenses/THIRD_PARTY_RUNTIME_TERMS.md`.
++## 本移植版做什么
++
++- **内嵌自包含 Python 3.12.16（arm64）运行时**：包含 `rdkit`、`numpy`、`scipy`、`ase`、`spglib` 及锁定依赖，不依赖本机 Conda 或系统 Python。
++- **本地建模与可视化**：界面、2D/3D 建模、RDKit 成键识别与三维结构生成、基础晶体建模、结果文件导入与格点可视化。
++- **SSH / SSH + Slurm 远程 Linux 计算**：已修正原代码将本机私钥路径限制为 Windows 盘符的问题，支持填写 `/Users/.../.ssh/id_ed25519` 形式的 Mac 私钥；非 Windows 系统下仅显示 `SSH服务器` 与 `SSH + Slurm` 环境类型。
++- **macOS 原生分发格式**：提供 `.app`、含拖放 `/Applications` 引导的 `.dmg` 镜像以及 `.zip`，声明 `.es` / `.sy` 工程文件关联（UTI），使用 ad-hoc Inside-Out 签名并保留 Electron 所需的 JIT 权限。
++
++## 构建与测试
++
++环境要求：Apple Silicon Mac、Node.js 24（脚本会优先使用 `.local/macos-cache/node24` 中项目私有的 Node 24）、Python 下载缓存可用。
++
++```bash
++# 运行 Mac 移植相关全部单元测试（node:test，10 个用例）
++npm run test:mac
++
++# 一键构建并产出签名验证过的 .app、.zip 与 .dmg 到 release/mac-arm64/
++npm run build:mac
++```
++
++内嵌 Python 运行时由 `scripts/mac/prepare-python-runtime.mjs` 下载（官方 GitHub Release 资产，SHA-256 固定校验）并按 `scripts/mac/python-requirements-macos-arm64.txt` 精确安装，下载缓存位于 `.local/macos-cache/`（不提交 Git）。
++
++## 当前边界（未适配项）
++
++- 官方 `win32-x64` 平台锁保护的本地 PES / 神经网络势（PyTorch/模型运行时）、官方便携 `xTB` Windows 二进制锁、MolVec OCR Windows Python 模型环境未在本版中适配。
++- MCP 主进程桥在 macOS 下未做专门适配（Windows 命名管道/DPAPI 路径不会阻断主程序启动，仅对应面板功能不可用）；`node-pty` 原生模块未针对 Electron 44 重编译。
++- 远程 SSH 计算使用现有 `ssh2` 通道和远端 Linux POSIX 执行脚本；首次使用请在你的真实服务器上做一个小作业验证。
++
++## 致谢与他人贡献声明（重要）
++
++1. **原始作者 Zixuan Zhang**：Ester Studio 的原作者与著作权人，提供完整产品设计、科学计算逻辑与源码快照。使用本软件发表研究论文时，必须按 `LICENSE.txt` 第八条在论文正文及参考文献中引用 **Ester Studio**（Zixuan Zhang），并同时引用实际使用的量化程序、模型与第三方方法。
++2. **社区移植贡献者 `mcardZH` 与 Lactone Studio**：本项目在对比与“取长补短”过程中，参考了社区成员 `mcardZH` 开发的跨平台非官方移植版 **[Lactone Studio](https://github.com/mcardZH/Lactone-Studio)**（及其 `docs/MACOS_PORTING_ROADMAP.md`、平台路径/环境选项适配思路、`.dmg` 布局与文件关联方案，以及规范的 README 许可声明结构）。凡借鉴其思路或代码片段的位置均已注明来源，本版本与其独立维护。详细差异对照与逐项借鉴出处见 **[docs/macos/COMPARISON-AND-CREDITS.md](docs/macos/COMPARISON-AND-CREDITS.md)**。
++3. **第三方开源组件**：Python 运行时（`python-build-standalone`）、RDKit、ASE、SciPy、NumPy、Spglib、Electron 及其他 npm 组件均保留各自许可证与版权信息；包内声明位于 `licenses/` 及 Python `site-packages` 各 `.dist-info` 目录。
++
++## 相关文档
++
++- 详细对比与贡献声明：[docs/macos/COMPARISON-AND-CREDITS.md](docs/macos/COMPARISON-AND-CREDITS.md)
++- 官方构建文档与第三方源码说明：[BUILDING.md](BUILDING.md)、[THIRD-PARTY-SOURCES.md](THIRD-PARTY-SOURCES.md)
++- 原始源码导出快照说明：[docs/macos/UPSTREAM-SNAPSHOT-README.md](docs/macos/UPSTREAM-SNAPSHOT-README.md)（与官方 [portal/README.md](portal/README.md) 介绍页配套）
++- 许可全文：[LICENSE.txt](LICENSE.txt)
+diff --git a/desktop/main.cjs b/desktop/main.cjs
+index 8032b76..9962a3b 100644
+--- a/desktop/main.cjs
++++ b/desktop/main.cjs
+@@ -1676,7 +1676,8 @@ handle('info', async () => {
+   let nativeChemistry = false;
+   try { resolveNativeRuntime(); nativeChemistry = true; } catch { /* Capability is unavailable, never silently substitute a runtime. */ }
+   return { version: appDisplayVersion, machineVersion:appVersion, releaseChannel:appMetadata.releaseChannel, platform: process.platform, nativeChemistry,
+-    periodicGfn2BondOrders:false, periodicBondPerception:'empirical', ...cpuResources };
++    periodicGfn2BondOrders:false, periodicBondPerception:'empirical', ...cpuResources,
++    ...(darwinPackaged ? { editionLabel: `Ester Studio v${appDisplayVersion}（社区 macOS arm64 移植） · 非官方修改版（Unofficial Modified Version） · 修改者 GitHub @KevinLu0713 (https://github.com/KevinLu0713) · 对应源码 https://github.com/KevinLu0713/Ester-Studio-Mac` } : {}) };
+ });
+ handle('workspace-window-geometry', window => {
+   const { x, y, width, height } = window.getContentBounds();
+diff --git a/docs/macos/COMPARISON-AND-CREDITS.md b/docs/macos/COMPARISON-AND-CREDITS.md
+new file mode 100644
+index 0000000..114f2ca
+--- /dev/null
++++ b/docs/macos/COMPARISON-AND-CREDITS.md
+@@ -0,0 +1,56 @@
++# 本移植版与 Lactone Studio 的对比、取长补短说明与贡献声明
++
++日期：2026-12-23 · 对比者：`KevinLu0713`（GitHub） · 声明依据：根目录 `LICENSE.txt` 第五、七、八条
++
++## 0. 必须声明的贡献来源
++
++- **原版软件与作者**：**Ester Studio (ES)**（历史名称 SY-Studio / SciYue），原始作者兼著作权人 **Zixuan Zhang**，官方仓库 <https://github.com/Ahey1/Ester-Studio>，许可邮箱 `ddwz@sciyue.cn`。本仓库源码快照对应官方 **v2.2.7** Release 附件（应用源码 zip SHA-256 `a6427796…26db`，第三方对应源码沿用官方 v2.2.3 归档 SHA-256 `ead99292…ce48fc`；本地基线提交 `cca8474` 还原后已与 `source-export-manifest.json` 中全部 4,321 项哈希逐一核对一致）。
++- **社区先行移植版本**：**Lactone Studio**（简称 LS），由社区贡献者 **`mcardZH`**（<https://github.com/mcardZH>）维护的非官方修改版，仓库 <https://github.com/mcardZH/Lactone-Studio>。我们在本机只读抓取了其公开 `main` 分支文件清单与关键源码/文档进行技术对比，并在本地源码注释、本文件、commit 正文与上游社区链接 PR 中显式声明其贡献。
++
++## 1. 两个版本的定位与客观对比
++
++| 维度 | Lactone Studio（mcardZH） | 本移植版（KevinLu0713） | 简评 / 取舍 |
++| :--- | :--- | :--- | :--- |
++| **官方基线版本** | `v2.2.1`（发布标识 `v2.2.1-lactone.1`，2026-12-04；更早从 2.0.2/2.0.3 起步，带 `upstream-sync` 增量同步工具） | 官方 **`v2.2.7`**（2026-12-14 发布，修改标识 `2.2.7-kmac.1`） | 我们基线更新（多 6 个补丁版本修复，含周期预优化、PET 模型、CIF 周期轴确认等）；Lactone 有专门的上游同步脚本值得肯定。 |
++| **支持平台矩阵** | macOS arm64 + x64（`.app`/`.dmg`）、Windows zip、Linux AppImage / tar.gz | 当前聚焦 **macOS arm64**（Apple Silicon） | Lactone 覆盖面更广。我们代码全部用 `darwin` 守卫，后续要加 Intel x64 主要换对应 Electron/Python 包。 |
++| **本地半经验 xTB 与 tblite** | 内置 **macOS 原生 GNU xTB**（含参数库与重编译/重定位清单）、Python 环境含 `tblite` | 未内置本地 xTB（仅本地 RDKit 建模；量化计算走远程 SSH） | **Lactone 明显更强**。其 `xtb-runtime.darwin-arm64.lock.json` 等原生锁适配工程量很大；用户若急需 Mac 本地 xTB，可直接选用 Lactone。 |
++| **本地 Python 科学引擎形态** | PyInstaller / 原生冻结 `engine` 二进制（配合 `native-engine.spec`），并解决大量 Mach-O `@rpath`/`@loader_path` 重定位 | `python-build-standalone` **完整未冻结 Python 解释器** + 锁定 pip 依赖，由 `engine.py` 直接启动 | 我们刻意避开 PyInstaller 冻结对动态 import 的 hiddenimports 维护负担，以及 `sys.executable -I -c` 子进程在冻结模式下指向 `engine` 二进制的兼容陷阱（见 `pes_worker.py:626`）。python-build-standalone 本身可重定位，实测拷入 `.app` 后 `import rdkit/ase/spglib` 直接可用。 |
++| **MolVec OCR** | 换用 macOS JRE 并放开 `molvec.cjs` 平台校验，支持本地离线 OCR | 未适配（macOS 下不启用，不阻断启动） | Lactone 胜出；我们如实列为边界。 |
++| **波函数分析 / Multiwfn** | 支持并自动探测 Homebrew Multiwfn | 走内嵌 Python `engine.py --analysis` / `--orbitals` / `--surface`，外部 Multiwfn 需用户配置路径 | 双方都依赖用户自备 Multiwfn 做部分波函数计算。 |
++| **神经网络势（MLIP）** | 适配本地/Conda Python、`SCIYUE_NET_PYTHON`、`.dylib` 动态库与 MPS/CPU 回退 | 不支持本地 PES/MLIP（Windows `pes-runtime.cjs` 有 `win32-x64` 强校验） | Lactone 投入深；本版遵循用户选定范围（建模 + 远程计算），不在未验证情况下硬开 MLIP。 |
++| **SSH / Slurm 远程计算** | 修了私钥本机路径校验、Mac 环境选项、Darwin `process-identity` 探针（`sysctl`/`ioreg`/`ps`） | 修了私钥本机路径校验、隐藏 `local/wsl` 环境选项；**未重写本地进程身份探针**（实测任务宿主初始化在打包 `.app` 中正常启动，SSH 远端探针在远端 Linux 执行） | 我们吸取其路线图中发现的真实阻塞点，但省去约 150 行仅用于本机进程沙盒管理的探针代码，降低维护面。 |
++| **MCP 与 AI 终端** | 跨平台 HTTP/SSE/stdio MCP 服务、桥接原生工具、去除 `node-pty` 编译依赖的 `AgentTerminal` | 保留官方 `mcpHost`（Mac 下失败内部捕获、标记不可用，不影响主程序） | **Lactone 领先**。我们已实测 MCP 失败不会拖垮主进程，但 Mac 面板能力不如 Lactone 完整。 |
++| **测试体系** | 完整 `tests/` 目录（含 `engine-macos.test.mjs`、`package-macos.test.mjs`、`stage-darwin-runtime.test.mjs` 等）与 Vitest workflow | `npm run test:mac`（`node:test`，聚焦我们新增/修改的逻辑：Python 路径与参数、POSIX 私钥前后端校验、环境模式过滤）+ 打包后 `.app` 的 Playwright 端到端验证 | Lactone 测试套件体量更大；我们把可测纯逻辑抽出来做无额外依赖的快速单测，并附带真实 `.app` 启动/引擎验证脚本。 |
++| **打包与签名** | 自研 `package-macos.mjs`（930 行）+ `hdiutil` `.dmg` + ad-hoc `--deep` codesign | `@electron/packager`（`asar:false`）+ Inside-Out 精确签名（每个 Helper/Framework 独立封印 + JIT entitlements）+ `.dmg`（`hdiutil`）+ `--norsrc` zip | 在 Lactone `.dmg` 思路上补齐了标准 UTI 声明与嵌套签名一致性修复。 |
++
++## 2. 我们具体“取长补短”借鉴了 Lactone 的哪些点
++
++以下思路均来自 Lactone Studio（作者/维护者 **`mcardZH`**），已按其许可证与本项目原 `LICENSE.txt` 要求保留声明：
++
++1. **本机私钥路径按宿主 OS 判定绝对路径**
++   - 出处：Lactone `desktop/task-system/environments.cjs`（`localPath = platform === "win32" ? path.win32 : path.posix` 检查 `privateKeyPath`）及其 `docs/MACOS_PORTING_ROADMAP.md` 第 1、16 行指出的 Windows 盘符硬编码问题。
++   - 我们落地：官方 v2.2.7 `desktop/task-system/environments.cjs` 第 81 行原为 `path.win32.isAbsolute`，现改为 `(process.platform === "win32" ? path.win32 : path.posix).isAbsolute`。这直接修复了 Mac 用户无法保存 `/Users/.../.ssh/...` 私钥路径的阻断。
++2. **非 Windows 客户端仅展示 SSH / SSH+Slurm 环境选项**
++   - 出处：Lactone `src/web/task-system/environment-assistant.ts` 的 `detectClientPlatform` / `isSshOnlyClientPlatform` 及 `EnvironmentSettings.tsx` 的不支持环境提示。
++   - 我们的改进：抽出 `availableEnvironmentModes()`（非 Windows 明确返回 `["ssh", "slurm"]`，保留 Slurm 选项不丢），并在前端加载历史 `local`/`wsl` 草稿时显示明确切换提示（Lactone 的 `availableEnvironmentPresets` 只过滤 `connectionKind === 'ssh'`，我们改为显式模式列表避免歧义）。
++3. **AI 环境助手的本机私钥示例与说明去 Windows 化**
++   - 出处：同上 `environment-assistant.ts` 原示例 `C:\Users\...` 与 `privateKeyPath` 表格文案；由 Lactone 路线图指出路径语义差异后触发核查。
++   - 落地：`environmentPathPlaceholder` 按平台返回 `/Users/...`（macOS）、`/home/...`（Linux）或 `C:\...`（Windows）；AI 提示词明确区分“本机私钥路径”和“远端 Linux 路径”。
++4. **`.dmg` 布局（`/Applications` 软链接 + 安装说明文本 + `hdiutil create ... UDZO`）与 `.es`/`.sy` 文件关联**
++   - 出处：Lactone `scripts/release/package-macos.mjs`（约 875–889 行 `dmgStage` + `Applications` symlink + `hdiutil`）与 `MACOS_PORTING_ROADMAP.md` Phase 3 关于 `CFBundleDocumentTypes` 的建议。
++   - 我们的实现：使用 macOS 原生 `hdiutil`（无需安装 electron-builder 等额外重型依赖），并采用现代 macOS 的 `UTExportedTypeDeclarations` + `LSItemContentTypes` 声明 `.es`（Editor）和 `.sy`（Viewer）关联；zip 使用 `--norsrc` 避免 `._*` AppleDouble 文件破坏解压后的代码签名。
++5. **规范的“非官方修改版”声明与论文引用/免责结构**
++   - 出处：Lactone `README.md` 顶部的第七条例证声明块、第 5–6 节的引用说明（原版必引 + 修改版补充说明）与官方身份免责声明写法。
++   - 落地：本仓库 `README.md` 顶部声明块、`scripts/mac/build-macos-app.mjs` 生成的 `安装说明.txt`、GitHub Release 说明与应用内“使用说明与支持范围”（版本/关于信息）弹窗中的 `editionLabel`。
++   - 说明：应用户对界面简洁的要求，软件主名称、窗口标题和侧栏版本号保持官方 `Ester Studio v2.2.7` 不变；“非官方修改版”声明按第七条放在关于/版本信息弹窗、发布介绍和 README 中显著展示。
++
++## 3. 我们没有照搬 Lactone 的部分及原因
++
++- **PyInstaller 冻结 `engine` + 重平台锁清单（`native-profile.darwin-arm64.json` 等）**：体量巨大且对 v2.2.7 新增模块容易产生 hiddenimports/子进程解释器问题，违背本版“小改动跟随官方新版本”的目标。
++- **Darwin `process-identity`（`sysctl`/`ioreg`/`ps`）完整探针**：我们检索了官方 v2.2.7 源码，`currentIdentity` 在本机非 `win32` 返回 `unknown` 时，任务宿主仍能完成初始化（已在打包 `.app` 冒烟日志中确认无 `TASK_HOST` 崩溃）；本版只走远程 SSH 计算，不需要在本机 `launch`/`stop` 进程树沙盒。
++- **重写的跨平台 MCP HTTP/SSE 服务与去 node-pty 终端**：改造面大，留作后续可选方向；如未来要借鉴，同样需保留 `mcardZH` 与 Lactone Studio 的贡献声明。
++
++## 4. 许可与科研引用提醒
++
++- 本修改版整体沿用 `LICENSE.txt`（非商业免费、分发修改版须公开对应源码、不得销售软件副本、不得冒充官方）。
++- 发表学术论文时**必须引用原版 Ester Studio（Zixuan Zhang）**；若实际工作流得益于本社区 Mac 移植或 Lactone Studio，可在方法部分一并注明所用移植构建标识与仓库链接（例如 `macOS port based on Ester Studio v2.2.7, community build by KevinLu0713, https://github.com/KevinLu0713/Ester-Studio-Mac`），这属于 `LICENSE.txt` 第八条第 5 款允许“修改者另外准确说明自己的贡献”的合规方式，但不能替代对原版 Ester Studio 的必引。
+diff --git a/docs/macos/UPSTREAM-SNAPSHOT-README.md b/docs/macos/UPSTREAM-SNAPSHOT-README.md
+new file mode 100644
+index 0000000..7241336
+--- /dev/null
++++ b/docs/macos/UPSTREAM-SNAPSHOT-README.md
+@@ -0,0 +1,26 @@
++# Ester Studio (ES) source snapshot
++
++Ester Studio (ES), formerly SY-Studio/SciYue, uses `.es` project indexes for
++opening and saving projects. This snapshot contains the product and build
++source. Its `source-export-manifest.json`
++binds the actual source commit and exact exported files, including explicitly
++documented build-only transformations. It contains no development history,
++private scientific test corpus, developer state or internal acceptance receipts.
++
++Read [BUILDING.md](BUILDING.md) for the complete local build route. Project terms
++are in the root `LICENSE.txt`; exact third-party notices, source and build
++materials are indexed in `licenses/`. The acquisition contract is build material,
++not permission to redistribute a third-party component. A successful local build
++does not establish scientific validation, a tested Windows support matrix or
++approval for publication. Gaussian, ORCA, Multiwfn and g-xTB are external
++user-selected programs. Download g-xTB from its official
++[release page](https://github.com/grimme-lab/g-xtb/releases), retain the DLLs
++from the same archive, and select its `bin/xtb.exe` in Settings. Only actions
++that require an unconfigured external program are unavailable. Existing results
++remain readable without that program. The source and portable attachments do
++not distribute the g-xTB executable or its exclusive runtime.
++
++Current PES source/build/re-link materials are indexed by
++`third-party/pes-corresponding-source-index.json`. The root application license
++does not replace third-party library rights or the modification/debugging
++exceptions described in `licenses/THIRD_PARTY_RUNTIME_TERMS.md`.
+diff --git a/scripts/mac/build-macos-app.mjs b/scripts/mac/build-macos-app.mjs
+index f6379fb..5bee165 100644
+--- a/scripts/mac/build-macos-app.mjs
++++ b/scripts/mac/build-macos-app.mjs
+@@ -32,7 +32,8 @@ const icnsPath = path.join(macBuildDir, 'icon.icns');
+ const entitlementsPath = path.join(macBuildDir, 'entitlements.plist');
+ const releaseDir = path.join(root, 'release/mac-arm64');
+ const finalAppDir = path.join(releaseDir, 'Ester Studio.app');
+-const finalZipPath = path.join(releaseDir, `Ester-Studio-v${metadata.version}-mac-arm64.zip`);
++const finalZipPath = path.join(releaseDir, `Ester-Studio-v${metadata.version}-kmac.1-mac-arm64.zip`);
++const finalDmgPath = path.join(releaseDir, `Ester-Studio-v${metadata.version}-kmac.1-mac-arm64.dmg`);
+ const pythonSource = path.join(root, '.local/macos-cache/python-runtime');
+ 
+ const EXCLUDED_TOP_LEVEL = new Set([
+@@ -103,6 +104,24 @@ async function main() {
+     electronVersion: metadata.devDependencies.electron,
+     appBundleId: 'studio.ester.desktop',
+     icon: icnsPath,
++    extendInfo: {
++      CFBundleDocumentTypes: [
++        { CFBundleTypeName: 'Ester Studio Project', CFBundleTypeRole: 'Editor', LSItemContentTypes: ['studio.ester.project'] },
++        { CFBundleTypeName: 'Ester Studio Legacy Project', CFBundleTypeRole: 'Viewer', LSItemContentTypes: ['studio.ester.legacy-project'] },
++      ],
++      UTExportedTypeDeclarations: [
++        {
++          UTTypeIdentifier: 'studio.ester.project', UTTypeDescription: 'Ester Studio Project',
++          UTTypeConformsTo: ['public.data'],
++          UTTypeTagSpecification: { 'public.filename-extension': ['es'] },
++        },
++        {
++          UTTypeIdentifier: 'studio.ester.legacy-project', UTTypeDescription: 'Ester Studio Legacy Project',
++          UTTypeConformsTo: ['public.data'],
++          UTTypeTagSpecification: { 'public.filename-extension': ['sy'] },
++        },
++      ],
++    },
+     asar: false,
+     prune: true,
+     overwrite: true,
+@@ -138,14 +157,50 @@ async function main() {
+   fs.mkdirSync(releaseDir, { recursive: true });
+   fs.rmSync(finalAppDir, { recursive: true, force: true });
+   fs.rmSync(finalZipPath, { force: true });
++  fs.rmSync(finalDmgPath, { force: true });
+   run('ditto', [stagedApp, finalAppDir]);
+   run('codesign', ['--verify', '--deep', '--strict', finalAppDir]);
+   run('ditto', ['-c', '-k', '--norsrc', '--keepParent', finalAppDir, finalZipPath]);
+   fs.rmSync(signStaging, { recursive: true, force: true });
+ 
++  log('Building .dmg installer image with /Applications symlink and install notes');
++  const dmgStage = path.join(macBuildDir, 'dmg-staging');
++  fs.rmSync(dmgStage, { recursive: true, force: true });
++  fs.mkdirSync(dmgStage, { recursive: true });
++  run('ditto', [finalAppDir, path.join(dmgStage, 'Ester Studio.app')]);
++  fs.symlinkSync('/Applications', path.join(dmgStage, 'Applications'));
++  fs.writeFileSync(path.join(dmgStage, '安装说明.txt'), `Ester Studio v2.2.7（macOS arm64）安装说明
++============================================================
++
++【非官方修改版声明（遵循 LICENSE.txt 第七条）】
++- 本软件是 Ester Studio 的非官方修改版（Unofficial Modified Version），基于官方 v2.2.7 源码修改，未获得原作者审核、科学验证、支持或商业认可。
++- 修改者：GitHub @KevinLu0713（https://github.com/KevinLu0713）
++- 修改版本：v2.2.7-kmac.1（基线版本：v2.2.7）
++- 对应源码与说明：https://github.com/KevinLu0713/Ester-Studio-Mac
++- 原作者：Zixuan Zhang（官方仓库 https://github.com/Ahey1/Ester-Studio ，联系邮箱 ddwz@sciyue.cn）
++- 社区致谢：macOS 移植思路参考了社区贡献者 mcardZH 的 Lactone Studio（https://github.com/mcardZH/Lactone-Studio ）。本版本与 Lactone Studio 相互独立。
++
++【安装方法】
++1. 将本镜像中的 “Ester Studio.app” 拖入旁边的 Applications 文件夹。
++2. 首次启动如遇 macOS 安全提示，请右键点击 App 选择“打开”；若仍被拦截，可在终端运行：
++   xattr -cr "/Applications/Ester Studio.app"
++3. 首次启动请阅读许可协议，并在“计算资源”弹窗点击“应用计算资源”。
++
++【功能范围】
++- 支持：Apple Silicon (arm64) 本地界面与项目管理、RDKit 3D 建模与成键识别、基础晶体建模、结果文件导入与可视化、SSH / SSH+Slurm 提交远程 Linux 服务器计算。
++- 不支持（本版未适配）：本地 Windows 锁定的 PES/神经网络势、官方 win-x64 xTB、OCR 图片识别。本地计算请在远程 Linux 服务器完成。
++
++【许可与引用】
++本修改版沿用原版 LICENSE.txt（免费、非商业分发、修改版需同许可并公开对应源码）。发表论文时请按许可第八条引用原版 Ester Studio（Zixuan Zhang），也可注明使用了本社区 macOS 修改版。
++`, 'utf8');
++  run('hdiutil', ['create', '-volname', 'Ester Studio', '-srcfolder', dmgStage, '-ov', '-format', 'UDZO', finalDmgPath]);
++  run('codesign', ['--force', '--sign', '-', finalDmgPath]);
++  fs.rmSync(dmgStage, { recursive: true, force: true });
++
+   log(`DONE in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+   log(`App: ${finalAppDir}`);
+   log(`Zip: ${finalZipPath}`);
++  log(`DMG: ${finalDmgPath}`);
+ }
+ 
+ main().catch(error => {
+diff --git a/src/web/App.tsx b/src/web/App.tsx
+index 4598f74..8e78c48 100644
+--- a/src/web/App.tsx
++++ b/src/web/App.tsx
+@@ -296,6 +296,16 @@ function AppContent({workspaceSurface}:{workspaceSurface?:DocumentWorkspaceSurfa
+ 
+   const [busy, setBusy] = useState(false);
+   const [help, setHelp] = useState(false);
++  const [editionNotice, setEditionNotice] = useState<string | null>(null);
++  useEffect(() => {
++    let active = true;
++    const desktop = typeof window === 'undefined' ? undefined : window.sciyueDesktop;
++    if (desktop?.info) void desktop.info().then(info => {
++      const label = (info as { editionLabel?: unknown })?.editionLabel;
++      if (active && typeof label === 'string') setEditionNotice(label);
++    }).catch(() => {});
++    return () => { active = false; };
++  }, []);
+   const [modal, setModal] = useState<{ title: string; text: string; action: () => void; label: string } | null>(null);
+   const fileInput = useRef<HTMLInputElement>(null);
+   const importSequence = useRef(0);
+@@ -1680,6 +1690,7 @@ const builderAssignments=useMemo(()=>{const base=(desktopMode?captureDesktopAssi
+         <p>局部整理只移动选中或刚编辑的原子；全分子整理与重建三维需主动操作。二维排版、旋转观察和“按二维图定向”不改变实际坐标。</p>
+         <p>周期读取支持CIF、POSCAR、CP2K INP/restart及配套坐标/包含文件、PDB CRYST1、MOL2 CRYSIN、扩展XYZ晶胞。周期体系允许选区几何编辑与含盒/无盒导出，不执行周期力场或全体系三维重建。未知晶胞、空间群设置和条件宏会报告，不制造盒子或缺失数据。</p>
+         <p>结构在本机处理。{desktopMode?'Ctrl+C/V复制和粘贴模型副本，Ctrl+Z/Y撤销和重做，Ctrl+S选择格式保存。':'通过导出文件保留结构与输入。'}Gaussian输入仍由当前表单生成。</p>
++        {editionNotice && <p className="edition-notice">{editionNotice}</p>}
+         <button className="button button-primary" onClick={() => setHelp(false)}>知道了<ArrowRight size={15} /></button>
+       </>}
+     </DialogShell>}</>)}
+-- 
+2.54.0 (Apple Git-157)
+

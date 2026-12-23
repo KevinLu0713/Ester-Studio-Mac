@@ -1,0 +1,944 @@
+From e61ba07a27c02860ec8adeb6db05bff3182c443b Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 19:01:16 +0800
+Subject: [PATCH 6/9] feat: add reproducible macOS arm64 .app packaging script
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+新增一键打包命令 npm run build:mac，包含以下组件：
+- scripts/mac/build-macos-app.mjs：
+  * 优先将项目缓存 Node 24 加入 PATH 后执行 npm run build 与 prepare-python-runtime.mjs（幂等复用）。
+  * 用 sips + iconutil 从 public/brand-icon.png 生成 .icns，写出含 allow-jit 等权限的 entitlements.plist。
+  * 使用本地 electronZipDir（缺失时从 npmmirror 用 curl 拉取）避免 @electron/get 原生 fetch 失败；@electron/packager 设 asar=false 让外部 Python 能直接读 engine.py，ignore 排除 .git/.local/third-party/docs 等大目录并 prune devDependencies。
+  * 将内嵌 Python、LICENSE.txt 和 licenses/ 复制进 Contents/Resources/；在非 FileProvider 托管的 /private/tmp 暂存区完成签名，最后 ditto 到 release/mac-arm64/ 并用 --norsrc 打 zip（避免 zip 内混入 ._Contents 等 AppleDouble 文件）。
+- scripts/mac/sign-macos-app.py：
+  * 通过 ctypes 调 libSystem 的 listxattr/removexattr（XATTR_NOFOLLOW）清理 FinderInfo/ResourceFork/quarantine（绕过 macOS Python 无 os.removexattr 及 xattr 跟随软链接漏清的问题），并清理 node_modules/.bin 下失效软链接。
+  * 严格 Inside-Out 签名：Python 内 397 个 Mach-O 文件 → 松散 dylib → framework（深者优先）→ Electron Helper apps → 最外层 .app（带 JIT entitlements），最后用 codesign --verify --deep --strict 校验。
+- package.json/package-lock.json：新增 devDependency @electron/packager（锁定 20.3.1）及 build:mac 脚本。
+
+端到端验收结果（在全新 .app 上实测）：
+- 从空 release/ 目录执行 build:mac 一次成功（165 秒），产出 .app（约 1.4 GB）与 zip（430 MB）。
+- codesign --verify --deep --strict 通过；主程序与内嵌 python3.12 均为 arm64。
+- 不带任何 SCIYUE_PYTHON 启动 .app：info() 返回 platform=darwin、nativeChemistry=true，nativeChemistryAvailable() 为 true，关闭首次设置弹窗后进入工作台，pageerror 为 0。
+- 使用 runtime.cjs 在包内拉起常驻 --empirical-worker 发送 generate3d 请求成功（RDKit 返回正确结构）；运行前后 .app 内文件变动数为 0。
+
+已知未验证/范围外项：
+- 远程 SSH 代码路径使用 ssh2 + 远端 Linux POSIX runner，但未在真实远程服务器上做实机提交测试。
+- 本地 PES/神经网络势、官方 win-x64 xTB、OCR Windows 模型环境不在支持范围；MCP 终端的 node-pty 未针对 Electron 44 重编译。
+---
+ package-lock.json               | 452 +++++++++++++++++++++++++++++++-
+ package.json                    |   6 +-
+ scripts/mac/build-macos-app.mjs | 154 +++++++++++
+ scripts/mac/sign-macos-app.py   |  95 +++++++
+ 4 files changed, 701 insertions(+), 6 deletions(-)
+ create mode 100644 scripts/mac/build-macos-app.mjs
+ create mode 100644 scripts/mac/sign-macos-app.py
+
+diff --git a/package-lock.json b/package-lock.json
+index 060d208..ba8f77d 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -17,8 +17,8 @@
+         "ketcher-core": "3.18.0",
+         "ketcher-react": "3.18.0",
+         "ketcher-standalone": "3.18.0",
+-        "mdast-util-from-markdown": "0.8.5",
+         "lucide-react": "1.52.0",
++        "mdast-util-from-markdown": "0.8.5",
+         "node-pty": "1.1.0",
+         "react": "19.3.0",
+         "react-dom": "19.3.0",
+@@ -29,6 +29,7 @@
+         "@babel/generator": "7.29.12",
+         "@babel/parser": "7.29.12",
+         "@babel/traverse": "7.29.12",
++        "@electron/packager": "^20.3.1",
+         "@playwright/test": "1.63.0",
+         "@storybook/react-vite": "10.6.6",
+         "@types/node": "26.6.4",
+@@ -466,6 +467,75 @@
+         "node": ">=22.12.0"
+       }
+     },
++    "node_modules/@electron/asar": {
++      "version": "4.3.4",
++      "resolved": "https://registry.npmmirror.com/@electron/asar/-/asar-4.3.4.tgz",
++      "integrity": "sha512-wMqBW59rlXFknVi29koZopvKlHBEOy2m48kHagjOGV+oQ8rxMjHmPvfdRVb0J+5j6eRHsoU0WotaBNCaepVLIA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "glob": "^14.0.2",
++        "minimatch": "^11.0.1"
++      },
++      "bin": {
++        "asar": "bin/asar.mjs"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
++    "node_modules/@electron/asar/node_modules/glob": {
++      "version": "14.0.9",
++      "resolved": "https://registry.npmmirror.com/glob/-/glob-14.0.9.tgz",
++      "integrity": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
++      "dev": true,
++      "license": "BlueOak-1.0.0",
++      "dependencies": {
++        "minimatch": "^11.0.8",
++        "minipass": "^7.1.3",
++        "path-scurry": "^3.0.0"
++      },
++      "engines": {
++        "node": "18 || 20 || >=22"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
++    "node_modules/@electron/asar/node_modules/minimatch": {
++      "version": "11.0.22",
++      "resolved": "https://registry.npmmirror.com/minimatch/-/minimatch-11.0.22.tgz",
++      "integrity": "sha512-1/hfIjxy9W/DwrhEJSixQiEok82IMlLFK8Wsov3AkQrDz4nYD2jkRhSApxw0enJAodDGUf6Z14aS0IFj5f9SxA==",
++      "dev": true,
++      "license": "BlueOak-1.0.0",
++      "dependencies": {
++        "@isaacs/nonrecursive-glob-match": "^1.1.10",
++        "brace-expansion": "^5.1.6"
++      },
++      "engines": {
++        "node": "20 || >=22"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
++    "node_modules/@electron/asar/node_modules/path-scurry": {
++      "version": "3.0.3",
++      "resolved": "https://registry.npmmirror.com/path-scurry/-/path-scurry-3.0.3.tgz",
++      "integrity": "sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==",
++      "dev": true,
++      "license": "BlueOak-1.0.0",
++      "dependencies": {
++        "lru-cache": "^11.0.0",
++        "minipass": "^7.1.2"
++      },
++      "engines": {
++        "node": "18 || 20 || >=22"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/isaacs"
++      }
++    },
+     "node_modules/@electron/get": {
+       "version": "5.1.0",
+       "resolved": "https://registry.npmjs.org/@electron/get/-/get-5.1.0.tgz",
+@@ -487,6 +557,122 @@
+         "undici": "^7.24.4"
+       }
+     },
++    "node_modules/@electron/notarize": {
++      "version": "3.1.2",
++      "resolved": "https://registry.npmmirror.com/@electron/notarize/-/notarize-3.1.2.tgz",
++      "integrity": "sha512-S/EH6W/GTe3XiD4oYHW+6xuUWZWjc9F5gayMrNdmRLv7qG9KRYmYE26+RDgC1hYUZVY3qLpa1VftxuL+sL5VQg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.0",
++        "promise-retry": "^2.0.1"
++      },
++      "engines": {
++        "node": ">= 22.12.0"
++      }
++    },
++    "node_modules/@electron/osx-sign": {
++      "version": "2.7.3",
++      "resolved": "https://registry.npmmirror.com/@electron/osx-sign/-/osx-sign-2.7.3.tgz",
++      "integrity": "sha512-ZWrSreH3+KnhNUAxrhbpBFx0j5NyjIMtIsk/dDhMapIDUY10mxsUi+XGFePitRM339PX6Z4sxHVdYf2BU5JJnQ==",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "debug": "^4.3.4",
++        "isbinaryfile": "^4.0.8",
++        "plist": "^5.0.1",
++        "semver": "^7.7.1"
++      },
++      "bin": {
++        "electron-osx-flat": "bin/electron-osx-flat.mjs",
++        "electron-osx-sign": "bin/electron-osx-sign.mjs"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
++    "node_modules/@electron/osx-sign/node_modules/plist": {
++      "version": "5.2.2",
++      "resolved": "https://registry.npmmirror.com/plist/-/plist-5.2.2.tgz",
++      "integrity": "sha512-RbXXDtOw7DlOUi2yDP0b9TBF67AV1LHDp6uR6hCLxJ08WI4TKCt7PqcFNKtOWNG9t3la1CEZ6cn0GMcnYXFBaA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@xmldom/xmldom": "^0.9.10",
++        "xmlbuilder": "^15.1.1"
++      },
++      "engines": {
++        "node": ">=18"
++      }
++    },
++    "node_modules/@electron/packager": {
++      "version": "20.3.1",
++      "resolved": "https://registry.npmmirror.com/@electron/packager/-/packager-20.3.1.tgz",
++      "integrity": "sha512-CYg4fnx9GPmNzs1EV7Nnb66Ag58CVYRlIGYTE4hluMUACur7hNZ5JBDh1P59HYA27CUQfOncLlN2Dm/fDZRpbw==",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "@electron-internal/extract-zip": "^1.0.1",
++        "@electron/asar": "^4.0.1",
++        "@electron/get": "^5.0.0",
++        "@electron/notarize": "^3.1.0",
++        "@electron/osx-sign": "^2.2.0",
++        "@electron/universal": "^3.0.1",
++        "@electron/windows-sign": "^2.0.2",
++        "@malept/cross-spawn-promise": "^2.0.0",
++        "debug": "^4.4.1",
++        "filenamify": "^6.0.0",
++        "galactus": "^2.0.2",
++        "graceful-fs": "^4.2.11",
++        "junk": "^4.0.1",
++        "plist": "^3.1.0",
++        "resedit": "^2.0.3",
++        "semver": "^7.7.2",
++        "yargs-parser": "^22.0.0"
++      },
++      "bin": {
++        "electron-packager": "bin/electron-packager.mjs"
++      },
++      "engines": {
++        "node": ">= 22.12.0"
++      },
++      "funding": {
++        "url": "https://github.com/electron/packager?sponsor=1"
++      }
++    },
++    "node_modules/@electron/universal": {
++      "version": "3.0.6",
++      "resolved": "https://registry.npmmirror.com/@electron/universal/-/universal-3.0.6.tgz",
++      "integrity": "sha512-MonS1kfkZdSEkLZI0pdR/TCx8ecxwRSFm7sORfwIkDI9UaIbHnk4Mgeqq+Ob9qDQRV8LZ9+hHCmimpA9BRcNxw==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@electron/asar": "^4.0.0",
++        "debug": "^4.3.1",
++        "plist": "^3.1.0"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
++    "node_modules/@electron/windows-sign": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmmirror.com/@electron/windows-sign/-/windows-sign-2.1.0.tgz",
++      "integrity": "sha512-hyRE175pWNxU3R0k7B7Zwm4KpSgK/Ql+7yqUPRfnYc9K06uVPJDLvXH6oXpl/RAKbLu0Y114xuH6BdjDhF/pKA==",
++      "dev": true,
++      "license": "BSD-2-Clause",
++      "dependencies": {
++        "debug": "^4.3.4",
++        "graceful-fs": "^4.2.11",
++        "postject": "^1.0.0-alpha.6"
++      },
++      "bin": {
++        "electron-windows-sign": "bin/electron-windows-sign.mjs"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/@emnapi/core": {
+       "version": "1.9.2",
+       "resolved": "https://registry.npmjs.org/@emnapi/core/-/core-1.9.2.tgz",
+@@ -1335,6 +1521,13 @@
+         "url": "https://github.com/sponsors/nzakas"
+       }
+     },
++    "node_modules/@isaacs/nonrecursive-glob-match": {
++      "version": "1.1.10",
++      "resolved": "https://registry.npmmirror.com/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.10.tgz",
++      "integrity": "sha512-pQMvZGBgtTvvolXXMI9LP5wlvBWgSXYV9tsjn46E7oh6+LSm+xKCLwBEGblk6XUlyjcbKd1m4khoIwaiMCXs+w==",
++      "dev": true,
++      "license": "BlueOak-1.0.0"
++    },
+     "node_modules/@joshwooding/vite-plugin-react-docgen-typescript": {
+       "version": "0.7.0",
+       "resolved": "https://registry.npmjs.org/@joshwooding/vite-plugin-react-docgen-typescript/-/vite-plugin-react-docgen-typescript-0.7.0.tgz",
+@@ -1698,6 +1891,29 @@
+         "yjs": ">=13.5.22"
+       }
+     },
++    "node_modules/@malept/cross-spawn-promise": {
++      "version": "2.0.0",
++      "resolved": "https://registry.npmmirror.com/@malept/cross-spawn-promise/-/cross-spawn-promise-2.0.0.tgz",
++      "integrity": "sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "individual",
++          "url": "https://github.com/sponsors/malept"
++        },
++        {
++          "type": "tidelift",
++          "url": "https://tidelift.com/subscription/pkg/npm-.malept-cross-spawn-promise?utm_medium=referral&utm_source=npm_fund"
++        }
++      ],
++      "license": "Apache-2.0",
++      "dependencies": {
++        "cross-spawn": "^7.0.1"
++      },
++      "engines": {
++        "node": ">= 12.13.0"
++      }
++    },
+     "node_modules/@mui/core-downloads-tracker": {
+       "version": "5.18.0",
+       "resolved": "https://registry.npmjs.org/@mui/core-downloads-tracker/-/core-downloads-tracker-5.18.0.tgz",
+@@ -3866,6 +4082,16 @@
+       "dev": true,
+       "license": "MIT"
+     },
++    "node_modules/@xmldom/xmldom": {
++      "version": "0.9.12",
++      "resolved": "https://registry.npmmirror.com/@xmldom/xmldom/-/xmldom-0.9.12.tgz",
++      "integrity": "sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=14.6"
++      }
++    },
+     "node_modules/@xterm/addon-fit": {
+       "version": "0.11.0",
+       "resolved": "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz",
+@@ -4078,6 +4304,27 @@
+         "node": "18 || 20 || >=22"
+       }
+     },
++    "node_modules/base64-js": {
++      "version": "1.5.1",
++      "resolved": "https://registry.npmmirror.com/base64-js/-/base64-js-1.5.1.tgz",
++      "integrity": "sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA==",
++      "dev": true,
++      "funding": [
++        {
++          "type": "github",
++          "url": "https://github.com/sponsors/feross"
++        },
++        {
++          "type": "patreon",
++          "url": "https://www.patreon.com/feross"
++        },
++        {
++          "type": "consulting",
++          "url": "https://feross.org/support"
++        }
++      ],
++      "license": "MIT"
++    },
+     "node_modules/baseline-browser-mapping": {
+       "version": "2.11.35",
+       "resolved": "https://registry.npmjs.org/baseline-browser-mapping/-/baseline-browser-mapping-2.11.35.tgz",
+@@ -4101,9 +4348,9 @@
+       }
+     },
+     "node_modules/brace-expansion": {
+-      "version": "5.0.12",
+-      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz",
+-      "integrity": "sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ==",
++      "version": "5.1.6",
++      "resolved": "https://registry.npmmirror.com/brace-expansion/-/brace-expansion-5.1.6.tgz",
++      "integrity": "sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==",
+       "license": "MIT",
+       "dependencies": {
+         "balanced-match": "^4.0.2"
+@@ -5209,6 +5456,13 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/err-code": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmmirror.com/err-code/-/err-code-2.0.3.tgz",
++      "integrity": "sha512-2bmlRpNKBxT/CRmPOlyISQpNj+qSeYvcym/uT0Jx2bMOlKLtSy1ZmLuVxSEKKyor/N5yhvp/ZiG1oE3DEYMSFA==",
++      "dev": true,
++      "license": "MIT"
++    },
+     "node_modules/error-ex": {
+       "version": "1.3.4",
+       "resolved": "https://registry.npmjs.org/error-ex/-/error-ex-1.3.4.tgz",
+@@ -5603,6 +5857,35 @@
+         "node": ">= 10"
+       }
+     },
++    "node_modules/filename-reserved-regex": {
++      "version": "3.0.0",
++      "resolved": "https://registry.npmmirror.com/filename-reserved-regex/-/filename-reserved-regex-3.0.0.tgz",
++      "integrity": "sha512-hn4cQfU6GOT/7cFHXBqeBg2TbrMBgdD0kcjLhvSQYYwm3s4B6cjvBfb7nBALJLAXqmU5xajSa7X2NnUud/VCdw==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": "^12.20.0 || ^14.13.1 || >=16.0.0"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
++    "node_modules/filenamify": {
++      "version": "6.0.0",
++      "resolved": "https://registry.npmmirror.com/filenamify/-/filenamify-6.0.0.tgz",
++      "integrity": "sha512-vqIlNogKeyD3yzrm0yhRMQg8hOVwYcYRfjEoODd49iCprMn4HL85gK3HcykQE53EPIpX3HcAbGA5ELQv216dAQ==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "filename-reserved-regex": "^3.0.0"
++      },
++      "engines": {
++        "node": ">=16"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
+     "node_modules/find-root": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/find-root/-/find-root-1.1.0.tgz",
+@@ -5645,6 +5928,19 @@
+       "dev": true,
+       "license": "ISC"
+     },
++    "node_modules/flora-colossus": {
++      "version": "3.0.2",
++      "resolved": "https://registry.npmmirror.com/flora-colossus/-/flora-colossus-3.0.2.tgz",
++      "integrity": "sha512-Jk78K/Tzt6saxQPGChlJw69xuFGpWyTSAS8EdU0h/FyXwD2K46yNOXmo6nRHcZ9ooekyBAzMkwmiGNt7wOC5zg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.1"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/font-face-observer": {
+       "version": "1.0.0",
+       "resolved": "https://registry.npmjs.org/font-face-observer/-/font-face-observer-1.0.0.tgz",
+@@ -5707,6 +6003,20 @@
+         "url": "https://github.com/sponsors/ljharb"
+       }
+     },
++    "node_modules/galactus": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmmirror.com/galactus/-/galactus-2.0.2.tgz",
++      "integrity": "sha512-HmKyTFGomdAchz4umx8MwBnrnfFmdpwiTyGA4ZOF7rya2Lmgbc9qate4yweInL+0gUBVImhaz12SBGpW3SY4Yg==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "debug": "^4.4.1",
++        "flora-colossus": "^3.0.2"
++      },
++      "engines": {
++        "node": ">=22.12.0"
++      }
++    },
+     "node_modules/generator-function": {
+       "version": "2.0.1",
+       "resolved": "https://registry.npmjs.org/generator-function/-/generator-function-2.0.1.tgz",
+@@ -6269,6 +6579,19 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/isbinaryfile": {
++      "version": "4.0.10",
++      "resolved": "https://registry.npmmirror.com/isbinaryfile/-/isbinaryfile-4.0.10.tgz",
++      "integrity": "sha512-iHrqe5shvBUcFbmZq9zOQHBoeOhZJu6RQGrDpBgenUm/Am+F3JM2MgQj+rK3Z601fzrL5gLZWtAPH2OBaSVcyw==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 8.0.0"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/gjtorikian/"
++      }
++    },
+     "node_modules/isexe": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/isexe/-/isexe-2.0.0.tgz",
+@@ -6366,6 +6689,19 @@
+         "node": "*"
+       }
+     },
++    "node_modules/junk": {
++      "version": "4.0.1",
++      "resolved": "https://registry.npmmirror.com/junk/-/junk-4.0.1.tgz",
++      "integrity": "sha512-Qush0uP+G8ZScpGMZvHUiRfI0YBWuB3gVBYlI0v0vvOJt5FLicco+IkP0a50LqTTQhmts/m6tP5SWE+USyIvcQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=12.20"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/sindresorhus"
++      }
++    },
+     "node_modules/kekule": {
+       "version": "1.0.4",
+       "resolved": "https://registry.npmjs.org/kekule/-/kekule-1.0.4.tgz",
+@@ -7727,6 +8063,21 @@
+         "node": ">= 14.16"
+       }
+     },
++    "node_modules/pe-library": {
++      "version": "1.0.1",
++      "resolved": "https://registry.npmmirror.com/pe-library/-/pe-library-1.0.1.tgz",
++      "integrity": "sha512-nh39Mo1eGWmZS7y+mK/dQIqg7S1lp38DpRxkyoHf0ZcUs/HDc+yyTjuOtTvSMZHmfSLuSQaX945u05Y2Q6UWZg==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=14",
++        "npm": ">=7"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/jet2jet"
++      }
++    },
+     "node_modules/picocolors": {
+       "version": "1.1.1",
+       "resolved": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+@@ -7775,6 +8126,21 @@
+         "node": ">=20"
+       }
+     },
++    "node_modules/plist": {
++      "version": "3.1.1",
++      "resolved": "https://registry.npmmirror.com/plist/-/plist-3.1.1.tgz",
++      "integrity": "sha512-ZIfcLJC+7E7FBFnDxm9MPmt7D+DidyQ26lewieO75AdhA2ayMtsJSES0iWzqJQbcVRSrTufQoy0DR94xHue0oA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "@xmldom/xmldom": "^0.9.10",
++        "base64-js": "^1.5.1",
++        "xmlbuilder": "^15.1.1"
++      },
++      "engines": {
++        "node": ">=10.4.0"
++      }
++    },
+     "node_modules/possible-typed-array-names": {
+       "version": "1.1.0",
+       "resolved": "https://registry.npmjs.org/possible-typed-array-names/-/possible-typed-array-names-1.1.0.tgz",
+@@ -7813,6 +8179,32 @@
+         "node": "^10 || ^12 || >=14"
+       }
+     },
++    "node_modules/postject": {
++      "version": "1.0.0-alpha.6",
++      "resolved": "https://registry.npmmirror.com/postject/-/postject-1.0.0-alpha.6.tgz",
++      "integrity": "sha512-b9Eb8h2eVqNE8edvKdwqkrY6O7kAwmI8kcnBv1NScolYJbo59XUF0noFq+lxbC1yN20bmC0WBEbDC5H/7ASb0A==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "commander": "^9.4.0"
++      },
++      "bin": {
++        "postject": "dist/cli.js"
++      },
++      "engines": {
++        "node": ">=14.0.0"
++      }
++    },
++    "node_modules/postject/node_modules/commander": {
++      "version": "9.5.0",
++      "resolved": "https://registry.npmmirror.com/commander/-/commander-9.5.0.tgz",
++      "integrity": "sha512-KRs7WVDKg86PWiuAqhDrAQnTXZKraVcCc6vFdL14qrZ/DcWwuRo7VoiYXalXO7S5GKpqYiVEwCbgFDfxNHKJBQ==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": "^12.20.0 || >=14"
++      }
++    },
+     "node_modules/prelude-ls": {
+       "version": "1.2.1",
+       "resolved": "https://registry.npmjs.org/prelude-ls/-/prelude-ls-1.2.1.tgz",
+@@ -7912,6 +8304,20 @@
+         "asap": "~1.0.0"
+       }
+     },
++    "node_modules/promise-retry": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmmirror.com/promise-retry/-/promise-retry-2.0.1.tgz",
++      "integrity": "sha512-y+WKFlBR8BGXnsNlIHFGPZmyDf3DFMoLhaflAnyZgV6rG6xu+JwesTo2Q9R6XwYmtmwAFCkAk3e35jEdoeh/3g==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "err-code": "^2.0.2",
++        "retry": "^0.12.0"
++      },
++      "engines": {
++        "node": ">=10"
++      }
++    },
+     "node_modules/prop-types": {
+       "version": "15.8.1",
+       "resolved": "https://registry.npmjs.org/prop-types/-/prop-types-15.8.1.tgz",
+@@ -8302,6 +8708,24 @@
+         "node": ">=0.10.0"
+       }
+     },
++    "node_modules/resedit": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmmirror.com/resedit/-/resedit-2.0.3.tgz",
++      "integrity": "sha512-oTeemxwoMuxxTYxXUwjkrOPfngTQehlv0/HoYFNkB4uzsP1Un1A9nI8JQKGOFkxpqkC7qkMs0lUsGrvUlbLNUA==",
++      "dev": true,
++      "license": "MIT",
++      "dependencies": {
++        "pe-library": "^1.0.1"
++      },
++      "engines": {
++        "node": ">=14",
++        "npm": ">=7"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/jet2jet"
++      }
++    },
+     "node_modules/reselect": {
+       "version": "4.1.8",
+       "resolved": "https://registry.npmjs.org/reselect/-/reselect-4.1.8.tgz",
+@@ -8360,6 +8784,16 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/retry": {
++      "version": "0.12.0",
++      "resolved": "https://registry.npmmirror.com/retry/-/retry-0.12.0.tgz",
++      "integrity": "sha512-9LkiTwjUh6rT555DtE9rTX+BKByPfrMzEAtnlEtdEwr3Nkffwiihqe2bWADg+OQRjt9gl6ICdmB/ZFDCGAtSow==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">= 4"
++      }
++    },
+     "node_modules/robust-predicates": {
+       "version": "3.0.3",
+       "resolved": "https://registry.npmjs.org/robust-predicates/-/robust-predicates-3.0.3.tgz",
+@@ -9392,6 +9826,16 @@
+         "url": "https://github.com/sponsors/sindresorhus"
+       }
+     },
++    "node_modules/xmlbuilder": {
++      "version": "15.1.1",
++      "resolved": "https://registry.npmmirror.com/xmlbuilder/-/xmlbuilder-15.1.1.tgz",
++      "integrity": "sha512-yMqGBqtXyeN1e3TGYvgNgDVZ3j84W4cwkOXQswghol6APgZWaff9lnbvN7MHYJOiXsvGPXtjTYJEiC9J2wv9Eg==",
++      "dev": true,
++      "license": "MIT",
++      "engines": {
++        "node": ">=8.0"
++      }
++    },
+     "node_modules/y18n": {
+       "version": "5.0.8",
+       "resolved": "https://registry.npmjs.org/y18n/-/y18n-5.0.8.tgz",
+diff --git a/package.json b/package.json
+index f94c5eb..c5082ea 100644
+--- a/package.json
++++ b/package.json
+@@ -16,7 +16,8 @@
+     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+     "prepare:desktop": "node node_modules/electron/install.js",
+     "desktop:start": "node scripts/desktop-start.mjs",
+-    "desktop:dev": "node scripts/desktop-dev.mjs"
++    "desktop:dev": "node scripts/desktop-dev.mjs",
++    "build:mac": "node scripts/mac/build-macos-app.mjs"
+   },
+   "dependencies": {
+     "@xterm/addon-fit": "0.11.0",
+@@ -28,8 +29,8 @@
+     "ketcher-core": "3.18.0",
+     "ketcher-react": "3.18.0",
+     "ketcher-standalone": "3.18.0",
+-    "mdast-util-from-markdown": "0.8.5",
+     "lucide-react": "1.52.0",
++    "mdast-util-from-markdown": "0.8.5",
+     "node-pty": "1.1.0",
+     "react": "19.3.0",
+     "react-dom": "19.3.0",
+@@ -40,6 +41,7 @@
+     "@babel/generator": "7.29.12",
+     "@babel/parser": "7.29.12",
+     "@babel/traverse": "7.29.12",
++    "@electron/packager": "^20.3.1",
+     "@playwright/test": "1.63.0",
+     "@storybook/react-vite": "10.6.6",
+     "@types/node": "26.6.4",
+diff --git a/scripts/mac/build-macos-app.mjs b/scripts/mac/build-macos-app.mjs
+new file mode 100644
+index 0000000..f6379fb
+--- /dev/null
++++ b/scripts/mac/build-macos-app.mjs
+@@ -0,0 +1,154 @@
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++import { packager } from '@electron/packager';
++
++const scriptDir = path.dirname(fileURLToPath(import.meta.url));
++const root = path.resolve(scriptDir, '..', '..');
++const metadata = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
++
++function log(message) {
++  console.log(`[build-macos-app] ${message}`);
++}
++
++function run(command, args, options = {}) {
++  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', ...options });
++  if (result.error) throw result.error;
++  if (result.status !== 0) throw new Error(`${command} ${args.join(' ')} exited with ${result.status}`);
++  return result;
++}
++
++const node24Bin = path.join(root, '.local/macos-cache/node24/bin');
++if (fs.existsSync(path.join(node24Bin, 'node'))) {
++  process.env.PATH = `${node24Bin}${path.delimiter}${process.env.PATH || ''}`;
++}
++
++const macBuildDir = path.join(root, '.local/mac-build');
++const packagerOutDir = path.join(macBuildDir, 'packager-out');
++const iconsetDir = path.join(macBuildDir, 'icon.iconset');
++const icnsPath = path.join(macBuildDir, 'icon.icns');
++const entitlementsPath = path.join(macBuildDir, 'entitlements.plist');
++const releaseDir = path.join(root, 'release/mac-arm64');
++const finalAppDir = path.join(releaseDir, 'Ester Studio.app');
++const finalZipPath = path.join(releaseDir, `Ester-Studio-v${metadata.version}-mac-arm64.zip`);
++const pythonSource = path.join(root, '.local/macos-cache/python-runtime');
++
++const EXCLUDED_TOP_LEVEL = new Set([
++  '.git', '.local', '.cache', 'release', 'build', 'docs', 'portal', 'third-party',
++]);
++
++async function main() {
++  const startedAt = Date.now();
++  fs.mkdirSync(macBuildDir, { recursive: true });
++
++  log('Building frontend and desktop runtime assets');
++  run('npm', ['run', 'build']);
++
++  log('Preparing bundled Python runtime');
++  run(process.execPath, [path.join(scriptDir, 'prepare-python-runtime.mjs')]);
++
++  log('Generating macOS .icns icon');
++  fs.rmSync(iconsetDir, { recursive: true, force: true });
++  fs.mkdirSync(iconsetDir, { recursive: true });
++  const iconSource = path.join(root, 'public/brand-icon.png');
++  const iconSizes = [
++    [16, 'icon_16x16.png'], [32, 'icon_16x16@2x.png'],
++    [32, 'icon_32x32.png'], [64, 'icon_32x32@2x.png'],
++    [128, 'icon_128x128.png'], [256, 'icon_128x128@2x.png'],
++    [256, 'icon_256x256.png'], [512, 'icon_256x256@2x.png'],
++    [512, 'icon_512x512.png'], [1024, 'icon_512x512@2x.png'],
++  ];
++  for (const [size, name] of iconSizes) {
++    run('sips', ['-z', String(size), String(size), iconSource, '--out', path.join(iconsetDir, name)], { stdio: 'ignore' });
++  }
++  run('iconutil', ['-c', 'icns', iconsetDir, '-o', icnsPath]);
++
++  fs.writeFileSync(entitlementsPath, `<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++  <key>com.apple.security.cs.allow-jit</key><true/>
++  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
++  <key>com.apple.security.cs.disable-library-validation</key><true/>
++  <key>com.apple.security.cs.disable-executable-page-protection</key><true/>
++  <key>com.apple.security.cs.allow-dyld-environment-variables</key><true/>
++</dict>
++</plist>
++`);
++
++  const electronZipName = `electron-v${metadata.devDependencies.electron}-darwin-arm64.zip`;
++  const electronZipDir = path.join(macBuildDir, 'electron-zip');
++  const localElectronZip = path.join(electronZipDir, electronZipName);
++  fs.mkdirSync(electronZipDir, { recursive: true });
++  if (!fs.existsSync(localElectronZip)) {
++    const cacheRoot = path.join(os.homedir(), 'Library/Caches/electron');
++    const cached = fs.existsSync(cacheRoot)
++      ? fs.readdirSync(cacheRoot).map(d => path.join(cacheRoot, d, electronZipName)).find(p => fs.existsSync(p))
++      : undefined;
++    if (cached) fs.copyFileSync(cached, localElectronZip);
++    else run('curl', ['-L', '--fail', '--retry', '3', '-o', localElectronZip, `https://npmmirror.com/mirrors/electron/${metadata.devDependencies.electron}/${electronZipName}`]);
++  }
++
++  log('Running @electron/packager (darwin arm64)');
++  const appPaths = await packager({
++    dir: root,
++    out: packagerOutDir,
++    name: 'Ester Studio',
++    productName: 'Ester Studio',
++    executableName: 'Ester Studio',
++    platform: 'darwin',
++    arch: 'arm64',
++    electronVersion: metadata.devDependencies.electron,
++    appBundleId: 'studio.ester.desktop',
++    icon: icnsPath,
++    asar: false,
++    prune: true,
++    overwrite: true,
++    derefSymlinks: false,
++    electronZipDir,
++    ignore(file) {
++      if (!file) return false;
++      const firstSegment = file.replace(/\\/g, '/').split('/').filter(Boolean)[0];
++      return EXCLUDED_TOP_LEVEL.has(firstSegment);
++    },
++  });
++
++  const packedDir = appPaths[0];
++  const appBundle = path.join(packedDir, 'Ester Studio.app');
++  const contentsDir = path.join(appBundle, 'Contents');
++  const resourcesDir = path.join(contentsDir, 'Resources');
++
++  log('Bundling Python runtime and licenses into Resources');
++  const bundledPython = path.join(resourcesDir, 'chemistry-python');
++  fs.rmSync(bundledPython, { recursive: true, force: true });
++  run('ditto', [pythonSource, bundledPython]);
++  run('ditto', [path.join(root, 'LICENSE.txt'), path.join(resourcesDir, 'LICENSE.txt')]);
++  run('ditto', [path.join(root, 'licenses'), path.join(resourcesDir, 'licenses')]);
++  const xattrResult = spawnSync('xattr', ['-dr', 'com.apple.quarantine', appBundle], { cwd: root, stdio: 'ignore' });
++  if (xattrResult.status !== 0) log('Note: xattr quarantine cleanup returned non-zero; continuing');
++
++  log('Inside-out ad-hoc signing in a non-FileProvider staging directory');
++  const signStaging = fs.mkdtempSync('/private/tmp/ester-mac-sign-');
++  const stagedApp = path.join(signStaging, 'Ester Studio.app');
++  run('ditto', [appBundle, stagedApp]);
++  run('/usr/bin/python3', [path.join(scriptDir, 'sign-macos-app.py'), stagedApp, entitlementsPath]);
++
++  fs.mkdirSync(releaseDir, { recursive: true });
++  fs.rmSync(finalAppDir, { recursive: true, force: true });
++  fs.rmSync(finalZipPath, { force: true });
++  run('ditto', [stagedApp, finalAppDir]);
++  run('codesign', ['--verify', '--deep', '--strict', finalAppDir]);
++  run('ditto', ['-c', '-k', '--norsrc', '--keepParent', finalAppDir, finalZipPath]);
++  fs.rmSync(signStaging, { recursive: true, force: true });
++
++  log(`DONE in ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
++  log(`App: ${finalAppDir}`);
++  log(`Zip: ${finalZipPath}`);
++}
++
++main().catch(error => {
++  console.error(`[build-macos-app] FAILED: ${error.stack || error.message}`);
++  process.exit(1);
++});
+diff --git a/scripts/mac/sign-macos-app.py b/scripts/mac/sign-macos-app.py
+new file mode 100644
+index 0000000..a1610c1
+--- /dev/null
++++ b/scripts/mac/sign-macos-app.py
+@@ -0,0 +1,95 @@
++#!/usr/bin/env python3
++import ctypes
++import os
++import subprocess
++import sys
++
++lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib')
++lib.listxattr.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
++lib.listxattr.restype = ctypes.c_ssize_t
++lib.removexattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
++lib.removexattr.restype = ctypes.c_int
++XATTR_NOFOLLOW = 1
++MACHO_MAGICS = {
++    'cffaedfe', 'feedfacf', 'cefaedfe', 'feedface',
++    'cafebabe', 'cafebabf', 'bebafeca',
++}
++
++
++def run(args):
++    result = subprocess.run(args, capture_output=True, text=True)
++    if result.returncode != 0:
++        sys.stderr.write(result.stdout + '\n' + result.stderr + '\n')
++        raise SystemExit(f'Command failed ({result.returncode}): {args[:4]}')
++
++
++def remove_detritus_xattrs(app):
++    paths = [app]
++    for dirpath, dirnames, filenames in os.walk(app, followlinks=False):
++        for name in dirnames + filenames:
++            paths.append(os.path.join(dirpath, name))
++    for p in paths:
++        if os.path.islink(p):
++            if not os.path.exists(p) and '/node_modules/.bin/' in p:
++                try:
++                    os.unlink(p)
++                except OSError:
++                    pass
++            continue
++        b = os.fsencode(p)
++        buf = ctypes.create_string_buffer(2048)
++        n = lib.listxattr(b, buf, 2048, XATTR_NOFOLLOW)
++        if n <= 0:
++            continue
++        for x in buf.raw[:n].split(b'\x00'):
++            if x in (b'com.apple.FinderInfo', b'com.apple.ResourceFork', b'com.apple.quarantine'):
++                lib.removexattr(b, x, XATTR_NOFOLLOW)
++
++
++def main():
++    app, entitlements = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
++    contents = os.path.join(app, 'Contents')
++    resources = os.path.join(contents, 'Resources')
++    frameworks = os.path.join(contents, 'Frameworks')
++    python_root = os.path.join(resources, 'chemistry-python')
++
++    mach_o_files = []
++    for dirpath, _, filenames in os.walk(python_root):
++        for name in filenames:
++            p = os.path.join(dirpath, name)
++            if os.path.islink(p):
++                continue
++            with open(p, 'rb') as f:
++                magic = f.read(4).hex()
++            if magic in MACHO_MAGICS:
++                mach_o_files.append(p)
++    for i in range(0, len(mach_o_files), 40):
++        run(['codesign', '--force', '--sign', '-', *mach_o_files[i:i + 40]])
++
++    loose_dylibs = []
++    for dirpath, _, filenames in os.walk(app):
++        for name in filenames:
++            p = os.path.join(dirpath, name)
++            if os.path.islink(p) or not name.endswith('.dylib') or python_root in p:
++                continue
++            loose_dylibs.append(p)
++    for i in range(0, len(loose_dylibs), 40):
++        run(['codesign', '--force', '--sign', '-', *loose_dylibs[i:i + 40]])
++
++    frameworks_list = [os.path.join(frameworks, d) for d in os.listdir(frameworks) if d.endswith('.framework')]
++    frameworks_list.sort(key=lambda p: -p.count(os.sep))
++    for fw in frameworks_list:
++        run(['codesign', '--force', '--sign', '-', fw])
++
++    helpers = sorted(os.path.join(frameworks, d) for d in os.listdir(frameworks) if d.endswith('.app'))
++    for helper in helpers:
++        run(['codesign', '--force', '--sign', '-', '--entitlements', entitlements, helper])
++
++    remove_detritus_xattrs(app)
++    run(['codesign', '--force', '--sign', '-', '--entitlements', entitlements, app])
++    run(['codesign', '--verify', '--deep', '--strict', app])
++    print(f'Signed and verified: {app} ({len(mach_o_files)} Python Mach-O files)')
++
++
++if __name__ == '__main__':
++    main()
+-- 
+2.54.0 (Apple Git-157)
+

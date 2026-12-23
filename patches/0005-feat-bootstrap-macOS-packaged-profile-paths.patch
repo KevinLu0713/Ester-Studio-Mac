@@ -1,0 +1,64 @@
+From e3993abc93cf18b8f76d6d2990858188b5c98666 Mon Sep 17 00:00:00 2001
+From: KevinLu0713 <815942356@qq.com>
+Date: Wed, 23 Dec 2026 18:42:38 +0800
+Subject: [PATCH 5/9] feat: bootstrap macOS packaged profile paths
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+改动内容（desktop/main.cjs，共 +7/-2 行）：
+- 新增 darwinPackaged（app.isPackaged && process.platform === "darwin"）。
+- 打包态 darwin 不再进入 resolveInstalledLayout/resolvePortableLayout/createPortableProfile（原逻辑会把 data/cache/temp 写进 Contents/MacOS 并破坏签名），改用跨平台的 prepareVersionProfile(fsSync, app.getPath("appData"), version) 将 userData/sessionData 放到 ~/Library/Application Support/SciYue/profiles/v2.2.7。
+- programRoot 在 darwinPackaged 下指向 process.resourcesPath，确保 programRoot/LICENSE.txt 与 licenses/ 路径正确；portableProfile 为 null 时便携更新/迁移分支自然跳过。
+- portableSaveSelection 默认路径增加 portableProfile?.root ?? app.getPath("userData") 回退，避免空指针。
+
+验证：
+- 用 Playwright Electron 驱动以 SCIYUE_PYTHON 指向内嵌 Python 启动未打包应用：主窗口标题正常、加载 app://studio/index.html、许可协议弹窗完整渲染、pageerror 为 0、关闭阶段正常。
+---
+ desktop/main.cjs | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/desktop/main.cjs b/desktop/main.cjs
+index 45a8d37..8032b76 100644
+--- a/desktop/main.cjs
++++ b/desktop/main.cjs
+@@ -109,6 +109,7 @@ const appBuildRevision = appMetadata.sciyueBuildRevision ?? '';
+ assert(appBuildRevision === '' || /^r(?:[2-9]|[1-9]\d+)$/.test(appBuildRevision), 'Invalid portable package revision');
+ const development = !app.isPackaged && process.env.SCIYUE_DESKTOP_DEV === '1';
+ const isolatedIO = !app.isPackaged && process.env.SCIYUE_TEST_ISOLATED_IO === '1';
++const darwinPackaged = app.isPackaged && process.platform === 'darwin';
+ const testWindowMode = resolveTestWindowMode({ isolatedIO, env: process.env });
+ const headless = testWindowMode !== 'normal';
+ const dialog = testWindowDialogs(nativeDialog, testWindowMode);
+@@ -121,6 +122,10 @@ if (isolatedIO) {
+   fsSync.mkdirSync(isolatedRoot, { recursive: true });
+   assert(within(fsSync.realpathSync(appPath), fsSync.realpathSync(isolatedRoot)), 'Isolated I/O directory cannot escape via a link');
+   portableProfile = createPortableProfile({ app, executable: process.execPath, root: isolatedRoot, version: appVersion, revision: appBuildRevision });
++} else if (darwinPackaged) {
++  const profile = prepareVersionProfile(fsSync, app.getPath('appData'), appVersion + (appBuildRevision ? '-' + appBuildRevision : ''));
++  app.setPath('userData', profile);
++  app.setPath('sessionData', profile);
+ } else if (app.isPackaged) {
+   try {
+     const settings = { executable: process.execPath, version: appVersion, revision: appBuildRevision };
+@@ -137,7 +142,7 @@ if (isolatedIO) {
+ // Another launch uses this version's host, never a second canonical writer.
+ // A retained hidden workbench is restored before creating a fresh window.
+ const installedLayout = portableProfile?.layout?.layoutVersion === 3 ? portableProfile.layout : null;
+-const programRoot = installedLayout?.slotRoot ?? portableProfile?.layout?.distributionRoot ?? appPath;
++const programRoot = darwinPackaged ? process.resourcesPath : installedLayout?.slotRoot ?? portableProfile?.layout?.distributionRoot ?? appPath;
+ const ownsProfile = app.requestSingleInstanceLock();
+ const portableRoot = portableProfile?.layout?.distributionRoot;
+ let updateQaRoot;
+@@ -923,7 +928,7 @@ async function portableSaveSelection(owner, kind) {
+   const window = ownerWindow(owner);
+   if (isolatedIO) { const config = await readTestDialogConfig(); if (!config.savePath) return null; return { path: await testPath(config.savePath, false), overwriteConfirmed: config.confirmOverwrite === true }; }
+   const title = kind === 'diagnostics' ? '导出脱敏诊断' : '导出偏好';
+-  const result = await dialog.showSaveDialog(window, { title, defaultPath: path.join(portableProfile.root, kind === 'diagnostics' ? 'Ester-Studio-diagnostics.json' : 'Ester-Studio-preferences.json'), filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['showOverwriteConfirmation'] });
++  const result = await dialog.showSaveDialog(window, { title, defaultPath: path.join(portableProfile?.root ?? app.getPath('userData'), kind === 'diagnostics' ? 'Ester-Studio-diagnostics.json' : 'Ester-Studio-preferences.json'), filters: [{ name: 'JSON', extensions: ['json'] }], properties: ['showOverwriteConfirmation'] });
+   ownerWindow(owner); return result.canceled || !result.filePath ? null : { path: result.filePath, overwriteConfirmed: true };
+ }
+ async function portableImportSelection(owner) {
+-- 
+2.54.0 (Apple Git-157)
+
